@@ -517,6 +517,57 @@ final class ConfigStoreTests: XCTestCase {
         let completions = await delegate.completions
         XCTAssertEqual(completions.map(\.success), [true])
     }
+
+    // MARK: - Fetch completion events
+
+    /// Every fetch that starts reports exactly one completion: success for a
+    /// 304, failure for a non-200 response or a transport error.
+    func testNotModifiedReportsASuccessfulFetch() async throws {
+        StubURLProtocol.setRoutes([
+            configURLString: .init(
+                status: 200,
+                headers: [SignatureTransport.headerName: jws, "ETag": "\"abc123\""],
+                body: configData
+            )
+        ])
+        let delegate = await MainActor.run { RecordingEventsDelegate() }
+        let store = try makeStore(publicKeys: [PublicKeyInfo(kid: "test-key", pem: pem)], eventsDelegate: delegate)
+        try await store.refresh()
+        StubURLProtocol.setRoutes([configURLString: .init(status: 304, headers: [:], body: Data())])
+        try await store.refresh()
+
+        let completions = await delegate.completions
+        XCTAssertEqual(completions.map(\.success), [true, true])
+    }
+
+    func testServerErrorReportsAFailedFetch() async throws {
+        StubURLProtocol.setRoutes([configURLString: .init(status: 500, headers: [:], body: Data())])
+        let delegate = await MainActor.run { RecordingEventsDelegate() }
+        let store = try makeStore(publicKeys: [PublicKeyInfo(kid: "test-key", pem: pem)], eventsDelegate: delegate)
+
+        do {
+            try await store.refresh()
+            XCTFail("A 500 must throw")
+        } catch {}
+
+        let completions = await delegate.completions
+        XCTAssertEqual(completions.map(\.success), [false])
+    }
+
+    func testTransportErrorReportsAFailedFetch() async throws {
+        StubURLProtocol.setRoutes([configURLString: .init(status: StubURLProtocol.transportFailure, headers: [:], body: Data())])
+        let delegate = await MainActor.run { RecordingEventsDelegate() }
+        let store = try makeStore(publicKeys: [PublicKeyInfo(kid: "test-key", pem: pem)], eventsDelegate: delegate)
+
+        do {
+            try await store.refresh()
+            XCTFail("A transport error must throw")
+        } catch {}
+
+        let completions = await delegate.completions
+        XCTAssertEqual(completions.map(\.success), [false])
+        XCTAssertTrue(completions.first?.error is URLError)
+    }
 }
 
 // MARK: - Events delegate recorder
@@ -572,9 +623,17 @@ final class StubURLProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
+    /// A route status that fails the request at the transport level instead
+    /// of returning an HTTP response.
+    static let transportFailure = -1
+
     override func startLoading() {
         guard let url = request.url else { return }
         let route = Self.route(recording: url.absoluteString)
+        if route?.status == Self.transportFailure {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
         let status = route?.status ?? 404
         let headers = route?.headers ?? [:]
         let body = route?.body ?? Data()

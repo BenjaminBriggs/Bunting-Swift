@@ -166,20 +166,31 @@ actor ConfigStore {
         sessionConfiguration.urlCache = nil
         let session = URLSession(configuration: sessionConfiguration)
 
-        // Notify delegate that fetch is starting
+        // Notify delegate that fetch is starting. Every start is paired with
+        // exactly one didCompleteFetch.
         await notifyDidStartFetch(url: url)
 
-        let (data, response) = try await session.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            lastFetchTime = Date()
+            await notifyDidCompleteFetch(success: false, error: error)
+            throw error
+        }
         lastFetchTime = Date()
 
         guard let httpResponse = response as? HTTPURLResponse else {
-            throw BuntingError.networkError(URLError(.badServerResponse))
+            let error = BuntingError.networkError(URLError(.badServerResponse))
+            await notifyDidCompleteFetch(success: false, error: error)
+            throw error
         }
 
         // Handle 304 Not Modified
         if httpResponse.statusCode == 304 {
             // A 304 proves contact with the server and confirms our cached
-            // config is still current — counts as a successful fetch.
+            // config is still current, so it counts as a successful fetch.
             lastSuccessfulFetchTime = Date()
 
             // Config hasn't changed, update TTL and continue
@@ -187,11 +198,14 @@ actor ConfigStore {
                 lastTTLRefresh = Date()
                 try saveMetadata()
             }
+            await notifyDidCompleteFetch(success: true, error: nil)
             return
         }
 
         guard httpResponse.statusCode == 200 else {
-            throw BuntingError.networkError(URLError(.badServerResponse))
+            let error = BuntingError.networkError(URLError(.badServerResponse))
+            await notifyDidCompleteFetch(success: false, error: error)
+            throw error
         }
 
         // Obtain the detached JWS and verify it against the exact config bytes
