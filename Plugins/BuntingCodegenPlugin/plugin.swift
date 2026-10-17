@@ -22,6 +22,11 @@ import PackagePlugin
 ///
 /// The generated code allows compile-time type safety and autocomplete
 /// while runtime evaluation still uses the dynamic backend configuration.
+///
+/// A missing or invalid seed generates a fallback file, and flags with an
+/// unknown type or mismatched default are skipped with a warning. The build
+/// fails only when generated names collide: two flags, or a flag and an
+/// existing `Bunting` property, mapping to the same Swift identifier.
 @main
 struct BuntingCodegenPlugin: BuildToolPlugin {
 
@@ -162,14 +167,14 @@ enum PluginError: LocalizedError {
 
                 Option 3: Use Without Code Generation
                   If you don't need strongly-typed accessors, you can use string-based flag access:
-                    let value = await Bunting.shared.bool("my/flag", default: false)
+                    let value = Bunting.shared.bool("my/flag", default: false)
 
                   The codegen plugin is optional - the SDK works without it!
 
                 ℹ️  Note: The seed config is only used for generating code at compile time.
                     Your app will still fetch the latest config from your backend at runtime.
 
-                Need help? Check: https://github.com/yourusername/bunting-sdk-swift/blob/main/PLUGINS.md
+                Need help? Check: https://github.com/BenjaminBriggs/Bunting-Swift/blob/main/docs/plugins.md
                 """
         }
     }

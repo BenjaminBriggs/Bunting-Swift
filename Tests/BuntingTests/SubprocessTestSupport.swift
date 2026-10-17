@@ -54,27 +54,38 @@ enum SubprocessTestSupport {
     /// Runs `executableURL` with `arguments`, capturing stdout/stderr and waiting
     /// for exit. Synchronous by design — these tests run one short-lived process
     /// at a time.
+    ///
+    /// Output goes to temporary files rather than pipes: a pipe's buffer is small,
+    /// and a child that fills it (a compiler reporting many errors, say) would
+    /// block forever while we wait for it to exit.
     static func run(_ executableURL: URL, arguments: [String]) throws -> ProcessResult {
-        let process = Process()
-        process.executableURL = executableURL
-        process.arguments = arguments
+        try withTemporaryDirectory { directory in
+            let stdoutURL = directory.appendingPathComponent("stdout")
+            let stderrURL = directory.appendingPathComponent("stderr")
+            FileManager.default.createFile(atPath: stdoutURL.path, contents: nil)
+            FileManager.default.createFile(atPath: stderrURL.path, contents: nil)
+            let stdoutHandle = try FileHandle(forWritingTo: stdoutURL)
+            let stderrHandle = try FileHandle(forWritingTo: stderrURL)
+            defer {
+                try? stdoutHandle.close()
+                try? stderrHandle.close()
+            }
 
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
+            let process = Process()
+            process.executableURL = executableURL
+            process.arguments = arguments
+            process.standardOutput = stdoutHandle
+            process.standardError = stderrHandle
 
-        try process.run()
-        process.waitUntilExit()
+            try process.run()
+            process.waitUntilExit()
 
-        let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-
-        return ProcessResult(
-            exitCode: process.terminationStatus,
-            stdout: String(data: stdoutData, encoding: .utf8) ?? "",
-            stderr: String(data: stderrData, encoding: .utf8) ?? ""
-        )
+            return ProcessResult(
+                exitCode: process.terminationStatus,
+                stdout: (try? String(contentsOf: stdoutURL, encoding: .utf8)) ?? "",
+                stderr: (try? String(contentsOf: stderrURL, encoding: .utf8)) ?? ""
+            )
+        }
     }
 
     /// Creates a fresh temporary directory and hands it to `body`, removing it
