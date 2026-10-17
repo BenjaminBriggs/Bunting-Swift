@@ -80,9 +80,14 @@ The single source of truth for platforms, environments, flag types, signing, the
 (`ConfigStore`, `OverridesStore`, `BuntingIdentity`) are Swift actors. Flag reads operate
 from `@MainActor` in-memory snapshots primed at startup — there is no actor hop at read time.
 
-**Codegen never fails the build** — if `BuntingConfig.json` is missing or invalid,
-`BuntingCodegenPlugin` emits an empty `BuntingPaths` fallback. String-based access always
-works; typed accessor paths (e.g., `\.store.myFlag`) compile only once the seed JSON is present.
+**Codegen fails the build only on name collisions**: if `BuntingConfig.json` is missing or
+invalid, `BuntingCodegenPlugin` emits a fallback file that extends the library's `BuntingPaths`
+(it never redeclares library types). Flags with an unknown `type` or a development `default`
+that doesn't match the declared type are skipped with a warning. Two flags (or a flag and a
+public `Bunting` property) mapping to the same Swift identifier is a hard error naming both
+keys. String-based access always works; typed accessor paths (e.g., `\.store.myFlag`) compile
+only once the seed JSON is present. Generated namespace structs are `@MainActor`, and
+`CodegenCompileTests` compiles the output with and without MainActor default isolation.
 
 **No force-unwraps in production paths** — use guarded unwraps or provide defaults.
 

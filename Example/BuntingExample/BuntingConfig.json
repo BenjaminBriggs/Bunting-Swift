@@ -8,15 +8,15 @@
       "type": "bool",
       "description": "Enable the new paywall design",
       "development": {
-        "defaultdefault": false,
+        "default": false,
         "variants": []
       },
       "beta": {
-        "defaultdefault": true,
+        "default": true,
         "variants": []
       },
       "production": {
-        "defaultdefault": false,
+        "default": false,
         "variants": []
       }
     },

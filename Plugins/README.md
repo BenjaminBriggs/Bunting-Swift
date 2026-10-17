@@ -54,14 +54,15 @@ This plugin runs automatically during builds. No manual invocation needed.
 
 #### Requirements
 
-- A `BuntingConfig.json` file in your project root containing flag definitions
+- A `BuntingConfig.json` file in your project containing flag definitions (optional: without one, the plugin generates a fallback file and the build still succeeds)
 
 #### What It Does
 
 1. Reads `BuntingConfig.json` at build time
-2. Extracts all flag definitions
+2. Extracts all flag definitions, skipping (with a build warning) any flag whose `type` is unknown or whose development `default` doesn't match it
 3. Generates nested Swift namespaces based on flag keys
 4. Creates strongly-typed accessor properties
+5. Fails the build only if two flags, or a flag and an existing `Bunting` property, map to the same Swift identifier (see [docs/plugins.md](../docs/plugins.md))
 
 #### Generated Code Example
 
@@ -71,40 +72,47 @@ Given flags in your configuration:
   "flags": {
     "store/use_new_paywall_design": {
       "type": "bool",
-      "default": false
+      "development": { "default": false, "variants": [] },
+      "beta": { "default": false, "variants": [] },
+      "production": { "default": false, "variants": [] }
     },
     "store/paywall_title": {
-      "type": "string", 
-      "default": "Upgrade Now"
+      "type": "string",
+      "development": { "default": "Upgrade Now", "variants": [] },
+      "beta": { "default": "Upgrade Now", "variants": [] },
+      "production": { "default": "Upgrade Now", "variants": [] }
     }
   }
 }
 ```
 
-The plugin generates:
+The plugin generates (abridged):
 ```swift
 extension Bunting {
-    public var store: StoreNamespace {
-        StoreNamespace(bunting: self)
+    var store: StoreNamespace {
+        StoreNamespace(self)
     }
-    
-    public struct StoreNamespace {
-        let bunting: Bunting
-        
-        public var useNewPaywallDesign: Bool {
-            get async {
-                bunting.bool("store/use_new_paywall_design", default: false)
-            }
+
+    @MainActor
+    struct StoreNamespace {
+        private let _bunting: Bunting
+
+        init(_ bunting: Bunting) {
+            self._bunting = bunting
         }
-        
-        public var paywallTitle: String {
-            get async {
-                bunting.string("store/paywall_title", default: "Upgrade Now")
-            }
+
+        var paywallTitle: String {
+            _bunting.string("store/paywall_title", default: "Upgrade Now")
+        }
+
+        var useNewPaywallDesign: Bool {
+            _bunting.bool("store/use_new_paywall_design", default: false)
         }
     }
 }
 ```
+
+It also extends `BuntingPaths` with matching `FlagDescriptor`s for `@BuntingFlag` and an `allFlags` list.
 
 #### Usage in Your Code
 
@@ -113,9 +121,9 @@ Instead of using string keys:
 let enabled = Bunting.shared.bool("store/use_new_paywall_design", default: false)
 ```
 
-Use strongly-typed accessors:
+Use strongly-typed accessors (synchronous, on the main actor):
 ```swift
-let enabled = await Bunting.shared.store.useNewPaywallDesign
+let enabled = Bunting.shared.store.useNewPaywallDesign
 ```
 
 Benefits:
@@ -209,7 +217,7 @@ Ensure your plist is in one of these locations, or update the plugin's search pa
 
 ### "BuntingConfig.json not found"
 
-The `BuntingCodegenPlugin` requires a seed configuration file. Run the `FetchConfigPlugin` first to download it from your backend.
+The `BuntingCodegenPlugin` needs a seed configuration file to generate typed accessors. Without one it generates a fallback file and the build still succeeds. Run the `FetchConfigPlugin` first to download it from your backend.
 
 ### Generated Code Not Updating
 
@@ -248,7 +256,7 @@ Both plugins are implemented in Swift and can be customized:
   - Support additional authentication methods
   - Add retry logic for network failures
 
-- **bunting-codegen**: `Sources/bunting-codegen/main.swift`
+- **bunting-codegen**: `Sources/bunting-codegen/` (`main.swift` entry point, `CodeGenerator.swift` output)
   - Customize naming conventions
   - Add documentation comments to generated code
   - Support additional flag types
