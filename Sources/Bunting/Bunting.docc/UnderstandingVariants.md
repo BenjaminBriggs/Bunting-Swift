@@ -82,6 +82,9 @@ Test variants deterministically bucket users into groups for A/B testing.
 3. Assign bucket to a test group based on distribution
 4. Return the value for that group
 
+A user outside every group (when percentages sum to under 100), or in a group with no
+entry in `values`, skips the variant: evaluation continues with the next variant.
+
 **Example:**
 ```json
 {

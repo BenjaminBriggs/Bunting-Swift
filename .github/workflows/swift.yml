@@ -20,3 +20,24 @@ jobs:
       run: swift build -v
     - name: Run tests
       run: swift test -v
+
+  # `swift build` only covers macOS. Build the library for every other supported
+  # platform so platform-conditional code (UIKit, watchOS, visionOS) can't regress.
+  build-platforms:
+
+    runs-on: macos-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ iOS, tvOS, watchOS, visionOS ]
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install the ${{ matrix.platform }} platform if the runner lacks it
+      run: |
+        xcodebuild -scheme Bunting -showdestinations \
+          | grep -q "platform:${{ matrix.platform }} Simulator, id:dvtdevice" \
+          || xcodebuild -downloadPlatform ${{ matrix.platform }}
+    - name: Build for ${{ matrix.platform }} Simulator
+      run: xcodebuild -scheme Bunting -destination 'generic/platform=${{ matrix.platform }} Simulator' build

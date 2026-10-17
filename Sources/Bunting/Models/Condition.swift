@@ -11,6 +11,10 @@ import Foundation
 /// All conditions in a list must evaluate to `true` for the parent rule to match
 /// (logical AND). There is no built-in OR; model OR logic as separate variants.
 ///
+/// A condition the decoder could not understand (an unknown `type` or `operator`,
+/// or `values` that aren't all strings) is kept as ``ConditionType/unrecognized``
+/// and never matches, so whatever it guards never matches (fail closed).
+///
 /// ## Example
 ///
 /// Match users on iOS 18 or later:
@@ -30,7 +34,7 @@ import Foundation
 ///   "values": ["US", "CA"]
 /// }
 /// ```
-public struct Condition: Codable, Sendable, Hashable {
+public struct Condition: Encodable, Sendable, Hashable {
     /// The attribute to evaluate
     public let type: ConditionType
 
@@ -59,6 +63,9 @@ public struct Condition: Codable, Sendable, Hashable {
         self.values = values
         self.operator = `operator`
     }
+
+    /// The placeholder for a condition the decoder could not understand; it never matches.
+    static let unrecognized = Condition(type: .unrecognized, values: [], operator: .unrecognized)
 
     enum CodingKeys: String, CodingKey {
         case type
@@ -109,6 +116,17 @@ public enum ConditionType: String, Codable, Sendable, Hashable {
     /// `EvaluationContext.reservedAttributes`, never delegated to the app resolver — see
     /// ``Condition/values`` for the reserved encoding.
     case customAttribute = "custom_attribute"
+
+    // MARK: Placeholder
+
+    /// A condition this SDK could not understand; it never matches.
+    case unrecognized
+
+    /// The condition type for a wire `type` string, or `nil` when it isn't one this SDK knows.
+    init?(wireName: String) {
+        guard let type = ConditionType(rawValue: wireName), type != .unrecognized else { return nil }
+        self = type
+    }
 }
 
 /// The comparison operator applied by a ``Condition`` during evaluation
@@ -149,4 +167,15 @@ public enum ConditionOperator: String, Codable, Sendable, Hashable {
     /// Used exclusively with ``ConditionType/customAttribute``; delegates evaluation
     /// to the app-supplied `customAttributes` resolver
     case custom
+
+    // MARK: Placeholder
+
+    /// An operator this SDK could not understand; a condition using it never matches.
+    case unrecognized
+
+    /// The operator for a wire `operator` string, or `nil` when it isn't one this SDK knows.
+    init?(wireName: String) {
+        guard let op = ConditionOperator(rawValue: wireName), op != .unrecognized else { return nil }
+        self = op
+    }
 }

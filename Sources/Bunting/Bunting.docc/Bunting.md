@@ -71,6 +71,13 @@ Bunting is a feature flag SDK designed for Apple platforms (iOS, macOS, watchOS,
 - ``FlagValue``
 - ``FlagType``
 
+### Decoding
+
+- ``BuntingConfiguration/decode(artifact:)``
+- ``BuntingConfiguration/DecodeResult``
+- ``ConfigDecodingIssue``
+- ``ConfigArtifactRejection``
+
 ### Advanced Features
 
 - <doc:ABTesting>

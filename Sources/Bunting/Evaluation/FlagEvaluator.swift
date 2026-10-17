@@ -14,8 +14,10 @@ struct FlagEvaluator {
     /// 2. Iterate variants in ascending order
     /// 3. For each variant:
     ///    - conditional: evaluate conditions → if all pass, return value
-    ///    - test: check preconditions → bucket → return group value
+    ///    - test: check preconditions → bucket → return the group's value, if the
+    ///      user lands in a group that has one; otherwise skip the variant
     ///    - rollout: check preconditions → bucket → if ≤ percentage, return value
+    ///    - unrecognized: never matches
     /// 4. If no variant matches, return default
     func evaluate(flagKey: String) -> FlagValue? {
         guard let flag = configuration.flags[flagKey] else {
@@ -34,6 +36,10 @@ struct FlagEvaluator {
         // Evaluate each variant in order
         for variant in sortedVariants {
             switch variant.type {
+            case .unrecognized:
+                // A placeholder for a variant the decoder could not understand.
+                continue
+
             case .conditional:
                 // Nil conditions are treated as empty (vacuous match), per
                 // `Variant.conditions`'s doc comment: "If empty or nil, variant
@@ -73,38 +79,21 @@ struct FlagEvaluator {
 
     // MARK: - Test Evaluation
 
+    /// The variant's value for the group this client buckets into, or `nil` when the
+    /// variant does not match: preconditions fail, the bucket lands past the groups'
+    /// total, the assigned group has no value in `variant.values`, or the test has no
+    /// groups. A `nil` result makes evaluation continue with the next variant.
     private func evaluateTest(
         _ test: Test,
         variant: Variant,
         conditionEvaluator: ConditionEvaluator
     ) -> FlagValue? {
-        // 1. Check test preconditions (test-level conditions)
-        if test.conditions.isEmpty == false
-            && conditionEvaluator.evaluateAll(test.conditions) == false
-        {
+        guard let groupIndex = matchedTestGroupIndex(test, conditionEvaluator: conditionEvaluator),
+            let groups = test.groups
+        else {
             return nil
         }
-
-        // 2. Compute bucket using test's salt (1-100)
-        let bucket = Bucketing.bucket(salt: test.salt, localID: localID)
-
-        // 3. Determine which group this bucket falls into
-        // If test defines groups, use those for bucketing
-        if let groupName = test.assignGroup(bucket: bucket) {
-            // Return the value for this group from variant.values
-            if let values = variant.values, let value = values[groupName] {
-                return value
-            }
-        }
-
-        // 4. Fallback: if no groups defined but variant has values dictionary,
-        // try to map bucket to first available group (legacy support)
-        if let values = variant.values, let firstValue = values.values.first {
-            return firstValue
-        }
-
-        // 5. Final fallback: use variant.value if present (simple test without groups)
-        return variant.value
+        return variant.values?[groups[groupIndex].name]
     }
 
     // MARK: - Rollout Evaluation
@@ -132,7 +121,8 @@ struct FlagEvaluator {
     /// The number of terminal resolution paths a flag has in the active environment.
     ///
     /// Matches the admin fingerprint enumeration length: `1` (environment default)
-    /// plus, per variant, `1` for conditional/rollout and one per group for a test.
+    /// plus, per variant, `1` for conditional/rollout/unrecognized and one per group
+    /// of the referenced test (none when the test is missing or groupless).
     func pathCount(flagKey: String) -> Int {
         guard let flag = configuration.flags[flagKey] else { return 1 }
         var count = 1  // environment default
@@ -144,7 +134,7 @@ struct FlagEvaluator {
 
     private func variantPathCount(_ variant: Variant) -> Int {
         switch variant.type {
-        case .conditional, .rollout:
+        case .conditional, .rollout, .unrecognized:
             return 1
         case .test:
             return variant.test.flatMap { configuration.tests[$0]?.groups?.count } ?? 0
@@ -155,9 +145,9 @@ struct FlagEvaluator {
     ///
     /// Mirrors ``evaluate(flagKey:)`` but records *which* enumerated path won rather
     /// than its value, so the result can be encoded into a config fingerprint the
-    /// admin can decode. Local overrides are not considered here. Assumes well-formed
-    /// test variants (each assigned group has a value); malformed configs may resolve
-    /// to the default.
+    /// admin can decode. Local overrides are not considered here. An unrecognized
+    /// placeholder occupies one path that is never selected, and a test group's path
+    /// is selected only when that group has a value (otherwise evaluation falls through).
     func resolvePathIndex(flagKey: String) -> Int {
         guard let flag = configuration.flags[flagKey] else { return 0 }
         let envConfig = flag.config(for: environment)
@@ -170,6 +160,9 @@ struct FlagEvaluator {
         var base = 1  // paths[0] is the default; variants start at index 1
         for variant in sortedVariants {
             switch variant.type {
+            case .unrecognized:
+                base += 1
+
             case .conditional:
                 // Mirrors the vacuous-match treatment of nil conditions in `evaluate(flagKey:)`.
                 if conditionEvaluator.evaluateAll(variant.conditions ?? []),
@@ -195,7 +188,9 @@ struct FlagEvaluator {
                 if let testName = variant.test,
                     let test = configuration.tests[testName],
                     let groupIndex = matchedTestGroupIndex(
-                        test, conditionEvaluator: conditionEvaluator)
+                        test, conditionEvaluator: conditionEvaluator),
+                    let groups = test.groups,
+                    variant.values?[groups[groupIndex].name] != nil
                 {
                     return base + groupIndex
                 }
@@ -219,7 +214,6 @@ struct FlagEvaluator {
         }
         guard let groups = test.groups, groups.isEmpty == false else { return nil }
         let bucket = Bucketing.bucket(salt: test.salt, localID: localID)
-        guard let groupName = test.assignGroup(bucket: bucket) else { return nil }
-        return groups.firstIndex { $0.name == groupName }
+        return test.assignGroupIndex(bucket: bucket)
     }
 }

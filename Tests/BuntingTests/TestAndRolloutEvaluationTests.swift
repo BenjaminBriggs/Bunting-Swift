@@ -6,6 +6,12 @@ import Testing
 @Suite("Test and Rollout Evaluation")
 struct TestAndRolloutEvaluationTests {
 
+    /// A fixed, distinct identity per index, so the distribution checks below are
+    /// deterministic instead of flaking on an unlucky draw of random UUIDs.
+    private static func fixedID(_ index: Int) -> UUID {
+        UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", index))!
+    }
+
     // MARK: - Test Variant with Group Bucketing
 
     @Test("Test variant assigns users to groups correctly")
@@ -68,8 +74,8 @@ struct TestAndRolloutEvaluationTests {
         var controlCount = 0
         var variantCount = 0
 
-        for _ in 0..<100 {
-            let localID = UUID()
+        for index in 0..<100 {
+            let localID = Self.fixedID(index)
             let evaluator = FlagEvaluator(
                 configuration: config,
                 environment: .development,
@@ -321,12 +327,12 @@ struct TestAndRolloutEvaluationTests {
         )
 
         var inRolloutCount = 0
-        for _ in 0..<100 {
+        for index in 0..<100 {
             let evaluator = FlagEvaluator(
                 configuration: config,
                 environment: .development,
                 context: context,
-                localID: UUID(),
+                localID: Self.fixedID(index),
                 customAttributeResolver: { _ in false }
             )
 

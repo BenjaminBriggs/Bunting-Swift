@@ -194,14 +194,16 @@ The plugins use two command-line executables:
 
 ### bunting-cli
 
-Fetches configuration from your backend, verifies the signature, and writes the output only
-after verification succeeds.
+Fetches configuration from your backend, verifies the signature, decodes it with the SDK's
+own decoder, and writes the output only after both succeed. Entries the SDK would skip or
+never match (an unknown flag type, a malformed variant, and so on) are printed as warnings;
+an artifact the SDK would reject outright is not saved.
 
 ```bash
 bunting-cli /path/to/BuntingConfig.plist [output-path]
 ```
 
-Exit codes: `1` usage/plist/file-system error, `2` network error, `3` signature missing or failed, `4` config JSON decode failed.
+Exit codes: `1` usage/plist/file-system error, `2` network error, `3` signature missing or failed, `4` the SDK would reject the config (invalid JSON or header).
 
 ### bunting-codegen
 

@@ -7,6 +7,10 @@ struct ConditionEvaluator {
 
     /// Evaluates a single condition
     func evaluate(_ condition: Condition) -> Bool {
+        // An operator this SDK can't understand fails closed for every type,
+        // including custom attributes, whose resolver ignores the operator.
+        guard condition.operator != .unrecognized else { return false }
+
         switch condition.type {
         case .osVersion:
             return evaluateVersion(condition, contextValue: context.osVersion)
@@ -47,6 +51,10 @@ struct ConditionEvaluator {
                 return accepted.contains(reservedValue)
             }
             return customAttributeResolver(attributeName)
+
+        case .unrecognized:
+            // Fail closed: whatever this condition guards never matches.
+            return false
         }
     }
 

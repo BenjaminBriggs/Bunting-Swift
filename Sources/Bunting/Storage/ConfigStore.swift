@@ -21,7 +21,7 @@ actor ConfigStore {
     /// either a 200 whose config verified and decoded, or a 304 Not Modified.
     /// A 304 counts as success here — it proves contact with the server and
     /// confirms our cached config is still current. Failed attempts (network
-    /// errors, signature verification failures, decode failures) leave this
+    /// errors, signature verification failures, rejected artifacts) leave this
     /// untouched.
     ///
     /// Distinct from `lastFetchTime` above, which records every attempt
@@ -228,9 +228,22 @@ actor ConfigStore {
             throw BuntingError.signatureVerificationFailed
         }
 
-        // Parse configuration
-        let decoder = JSONDecoder()
-        let newConfig = try decoder.decode(BuntingConfiguration.self, from: data)
+        // Decode by the v1 wire contract. A rejection here means the artifact is
+        // authentic but this SDK can't use it (e.g. a newer schema_version): keep
+        // serving the last-known-good config and leave the on-disk cache alone.
+        let newConfig: BuntingConfiguration
+        do {
+            newConfig = try BuntingConfiguration.decode(artifact: data).configuration
+        } catch {
+            BuntingLog.config.error(
+                "Fetched config verified but was rejected; keeping the current config: \(error.localizedDescription, privacy: .public)"
+            )
+            // Persist this attempt's time so the min-interval rate limit also holds
+            // across relaunches, rather than re-downloading the same artifact.
+            try? saveMetadata()
+            await notifyDidCompleteFetch(success: false, error: error)
+            throw error
+        }
 
         // Save to cache (signature first, then config)
         try saveToCache(data, signature: jws)
@@ -293,8 +306,19 @@ actor ConfigStore {
             throw BuntingError.signatureVerificationFailed
         }
 
-        let decoder = JSONDecoder()
-        let config = try decoder.decode(BuntingConfiguration.self, from: data)
+        // A verified cache that this SDK rejects (e.g. written under an older
+        // contract) will never decode: delete it so we don't retry every launch,
+        // and fall through to the bundled seed.
+        let config: BuntingConfiguration
+        do {
+            config = try BuntingConfiguration.decode(artifact: data).configuration
+        } catch {
+            BuntingLog.config.error(
+                "Cached config was rejected, discarding cache: \(error.localizedDescription, privacy: .public)"
+            )
+            deleteCacheFiles()
+            throw error
+        }
         activeConfig = config
         activeSource = .cache
         activeSignatureVerified = true
@@ -321,8 +345,7 @@ actor ConfigStore {
         do {
             BuntingLog.config.info("Found bundled BuntingConfig.json at: \(bundleURL.path, privacy: .private)")
             let data = try Data(contentsOf: bundleURL)
-            let decoder = JSONDecoder()
-            let config = try decoder.decode(BuntingConfiguration.self, from: data)
+            let config = try BuntingConfiguration.decode(artifact: data).configuration
             activeConfig = config
             activeSource = .seed
             activeSignatureVerified = false

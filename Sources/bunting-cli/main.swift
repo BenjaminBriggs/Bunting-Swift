@@ -1,5 +1,6 @@
 #!/usr/bin/env swift
 
+import Bunting
 import BuntingVerify
 import Foundation
 
@@ -16,7 +17,9 @@ import Foundation
 /// 3. Reads the detached JWS from the x-bunting-signature response header,
 ///    falling back to fetching <endpoint>.sig
 /// 4. Cryptographically verifies the signature over the exact fetched bytes
-/// 5. Saves the verified config to the output path (or current directory)
+/// 5. Decodes the config with the SDK's own decoder, refusing an artifact the
+///    SDK would reject and warning about entries it would skip
+/// 6. Saves the verified config to the output path (or current directory)
 
 // MARK: - Models
 
@@ -27,20 +30,6 @@ struct BuntingConfigPlist: Codable {
     enum CodingKeys: String, CodingKey {
         case endpointURL = "endpoint_url"
         case publicKeys = "public_keys"
-    }
-}
-
-struct BuntingConfiguration: Codable {
-    let schemaVersion: Int
-    let configVersion: String
-    let publishedAt: String
-    let appIdentifier: String
-
-    enum CodingKeys: String, CodingKey {
-        case schemaVersion = "schema_version"
-        case configVersion = "config_version"
-        case publishedAt = "published_at"
-        case appIdentifier = "app_identifier"
     }
 }
 
@@ -119,18 +108,30 @@ func main() {
     }
     print("   ✅ Signature verified")
 
-    // Parse to validate
+    // Decode with the SDK's own decoder so we never bundle a seed it can't use
     print("\n4️⃣  Validating configuration...")
-    let config: BuntingConfiguration
+    let decoded: BuntingConfiguration.DecodeResult
     do {
-        config = try JSONDecoder().decode(BuntingConfiguration.self, from: configData)
+        decoded = try BuntingConfiguration.decode(artifact: configData)
+    } catch let rejection as ConfigArtifactRejection {
+        print("   ❌ The Bunting SDK would reject this artifact: \(rejection.reason)")
+        print("   ❌ Nothing was saved.")
+        exit(ExitCode.decodeError)
     } catch {
         fail(error, code: ExitCode.decodeError)
     }
+    let config = decoded.configuration
     print("   ✅ Schema version: \(config.schemaVersion)")
     print("   ✅ Config version: \(config.configVersion)")
     print("   ✅ App identifier: \(config.appIdentifier)")
-    print("   ✅ Published at: \(config.publishedAt)")
+    print("   ✅ Published at: \(ISO8601DateFormatter().string(from: config.publishedAt))")
+    print("   ✅ Flags: \(config.flags.count), tests: \(config.tests.count), rollouts: \(config.rollouts.count)")
+    if decoded.isLossless == false {
+        print("   ⚠️  \(decoded.issues.count) entr\(decoded.issues.count == 1 ? "y" : "ies") this SDK will skip or never match:")
+        for issue in decoded.issues {
+            print("   ⚠️  \(issue)")
+        }
+    }
 
     // Save to file — only ever reached with verified bytes
     print("\n5️⃣  Saving config to: \(outputPath)")
@@ -172,13 +173,15 @@ func printUsage() {
             1   Usage, plist, or file-system error
             2   Network or HTTP error fetching config.json
             3   Signature missing (no header, no .sig) or verification failed
-            4   Config JSON failed to decode
+            4   The Bunting SDK would reject the config (invalid JSON or header)
 
         DESCRIPTION:
             Fetches configuration from the endpoint specified in BuntingConfig.plist,
             reads the detached JWS from the x-bunting-signature response header
             (falling back to <endpoint>.sig), cryptographically verifies it over the
-            exact fetched bytes, and saves the verified config to a file.
+            exact fetched bytes, decodes it with the SDK's own decoder, and saves the
+            verified config to a file. Entries the SDK would skip or never match are
+            printed as warnings; an artifact the SDK would reject is not saved.
 
             This is typically used during development to download the latest config
             for code generation purposes.
