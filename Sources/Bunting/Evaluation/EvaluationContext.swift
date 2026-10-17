@@ -181,7 +181,7 @@ public struct EvaluationContext: Sendable, Hashable {
     /// // Override version for testing
     /// let context = EvaluationContext.current(appVersion: "2.0.0")
     /// ```
-    public static func current(
+    @MainActor public static func current(
         appVersion: String? = nil,
         buildNumber: String? = nil
     ) -> EvaluationContext {

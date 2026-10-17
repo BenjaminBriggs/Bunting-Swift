@@ -30,6 +30,8 @@ import SwiftUI
 /// ```
 @available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *)
 public struct BuntingInfoView: View {
+    @Environment(\.bunting) private var bunting
+
     // MARK: - State
 
     @State private var configVersion: String?
@@ -37,6 +39,7 @@ public struct BuntingInfoView: View {
     @State private var signatureVerified = false
     @State private var configSource: ConfigSource?
     @State private var localID: String = ""
+    @State private var userFingerprint: String?
     @State private var environment: String = ""
     @State private var lastFetchTime: Date?
     @State private var etag: String?
@@ -99,6 +102,7 @@ public struct BuntingInfoView: View {
                 signatureVerified: signatureVerified,
                 configSource: configSource,
                 localID: localID,
+                userFingerprint: userFingerprint,
                 lastFetchTime: lastFetchTime,
                 etag: etag,
                 showResetIdentity: false,
@@ -161,8 +165,6 @@ public struct BuntingInfoView: View {
 
     @MainActor
     private func loadInfo() async {
-        let bunting = Bunting.shared
-
         // Configuration metadata
         configVersion = bunting.configVersion
         publishedAt = bunting.publishedAt
@@ -172,6 +174,7 @@ public struct BuntingInfoView: View {
 
         // Device identity
         localID = bunting.localID.uuidString
+        userFingerprint = bunting.userFingerprint
 
         // Network metadata (sourced from ConfigStore via the Bunting facade)
         lastFetchTime = bunting.lastFetchTime
@@ -278,14 +281,16 @@ private struct FlagInfo: Identifiable {
 
 // unified row view now provided by FlagRowView
 
-#Preview {
+#Preview("Populated") {
     NavigationStack {
         BuntingInfoView()
     }
+    .environment(\.bunting, .preview(configuration: .previewSample))
 }
 
-#Preview {
+#Preview("Unconfigured") {
     NavigationStack {
         BuntingInfoView()
     }
+    .environment(\.bunting, .preview())
 }

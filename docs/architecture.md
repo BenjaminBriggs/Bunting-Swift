@@ -31,6 +31,26 @@ in-memory snapshots:
   updated whenever the underlying actors report a change.
 - Flag reads consult only these snapshots — no `await` at read time.
 
+### Instance Modes
+
+The backing components are optional, giving three modes:
+
+1. **Configured** (via `configure(...)`, or `shared` when the plist loads): all
+   three actors present; fetch, cache, Keychain identity, and persisted overrides
+   all active.
+2. **Unconfigured fallback**: `Bunting.shared` never traps. If `BuntingConfig.plist`
+   can't be loaded (missing target membership, or a host process like Xcode
+   Previews whose `Bundle.main` isn't the app), `shared` logs an error and returns
+   an instance with no `ConfigStore` — flag reads return call-site defaults,
+   overrides and identity remain live, `refresh()` is a no-op, and status
+   properties stay `nil`. `configure(...)` still throws, preserving a loud
+   failure path for real misconfiguration.
+3. **Preview** (`Bunting.preview(...)`): no actors at all — configuration,
+   overrides, and identity are injected synchronously at init, so the first
+   SwiftUI preview frame is already populated. No network, Keychain,
+   UserDefaults, or disk I/O; bucketing is deterministic via a fixed default
+   `localID`.
+
 ## Flag Evaluation Engine
 
 `FlagEvaluator` is a stateless struct created per evaluation request. The algorithm:

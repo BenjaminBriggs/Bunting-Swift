@@ -33,6 +33,8 @@ import SwiftUI
 /// Consider gating access behind a debug menu or build configuration.
 @available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *)
 public struct BuntingDebugView: View {
+    @Environment(\.bunting) private var bunting
+
     // MARK: - State
 
     @State private var configVersion: String?
@@ -40,6 +42,7 @@ public struct BuntingDebugView: View {
     @State private var signatureVerified = false
     @State private var configSource: ConfigSource?
     @State private var localID: String = ""
+    @State private var userFingerprint: String?
     @State private var environment: String = ""
     @State private var lastFetchTime: Date?
     @State private var etag: String?
@@ -60,7 +63,7 @@ public struct BuntingDebugView: View {
         List {
             // MARK: - Flags Section
 
-            if !flags.isEmpty {
+            if flags.isEmpty == false {
                 ForEach(groupedFlags.keys.sorted(), id: \.self) { namespace in
                     if let nsFlags = groupedFlags[namespace] {
                         Section {
@@ -136,6 +139,7 @@ public struct BuntingDebugView: View {
                 signatureVerified: signatureVerified,
                 configSource: configSource,
                 localID: localID,
+                userFingerprint: userFingerprint,
                 lastFetchTime: lastFetchTime,
                 etag: etag,
                 showResetIdentity: true,
@@ -146,19 +150,19 @@ public struct BuntingDebugView: View {
                     await refreshConfig()
                 },
                 onChangeEnvironment: { newEnv in
-                    Bunting.shared.setEnvironment(newEnv)
+                    bunting.setEnvironment(newEnv)
                     environment = newEnv.rawValue
-                    Task { await loadDebugInfo() }
+                    loadDebugInfo()
                 }
             )
             .presentationDetents([.medium, .large])
         }
         .searchable(text: $searchText, placement: searchFieldPlacement, prompt: "Search flags")
         .task {
-            await loadDebugInfo()
+            loadDebugInfo()
         }
         .refreshable {
-            await loadDebugInfo()
+            loadDebugInfo()
         }
     }
 
@@ -204,8 +208,6 @@ public struct BuntingDebugView: View {
 
     @MainActor
     private func loadDebugInfo() {
-        let bunting = Bunting.shared
-
         // Configuration metadata
         configVersion = bunting.configVersion
         publishedAt = bunting.publishedAt
@@ -213,6 +215,7 @@ public struct BuntingDebugView: View {
         configSource = bunting.configSource
         environment = "\(bunting.environment)"
         localID = bunting.localID.uuidString
+        userFingerprint = bunting.userFingerprint
 
         // Network metadata (sourced from ConfigStore via the Bunting facade)
         lastFetchTime = bunting.lastFetchTime
@@ -244,36 +247,32 @@ public struct BuntingDebugView: View {
     @MainActor
     private func refreshConfig() async {
         isRefreshing = true
-        await Bunting.shared.refresh()
-        await loadDebugInfo()
+        await bunting.refresh()
+        loadDebugInfo()
         isRefreshing = false
     }
 
     @MainActor
     private func resetIdentity() async {
-        try? await Bunting.shared.resetIdentity()
-        await loadDebugInfo()
+        try? await bunting.resetIdentity()
+        loadDebugInfo()
     }
 
     @MainActor
     private func setOverride(key: String, value: Any?) {
-        Bunting.shared.setOverride(key, value: value)
-        Task {
-            await loadDebugInfo()
-        }
+        bunting.setOverride(key, value: value)
+        loadDebugInfo()
     }
 
     @MainActor
     private func clearOverride(key: String) {
-        Bunting.shared.clearOverride(key)
-        Task {
-            await loadDebugInfo()
-        }
+        bunting.clearOverride(key)
+        loadDebugInfo()
     }
 
     @MainActor
     private func clearAllOverrides() {
-        Bunting.shared.clearAllOverrides()
+        bunting.clearAllOverrides()
         loadDebugInfo()
     }
 
@@ -380,4 +379,10 @@ private enum FlagSource {
     NavigationStack {
         BuntingDebugView()
     }
+    .environment(
+        \.bunting,
+        .preview(
+            configuration: .previewSample,
+            overrides: ["feature/new_design": .bool(true)]
+        ))
 }

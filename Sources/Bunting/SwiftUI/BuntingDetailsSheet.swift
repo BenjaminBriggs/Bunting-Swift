@@ -1,5 +1,11 @@
 import SwiftUI
 
+#if canImport(UIKit)
+    import UIKit
+#elseif canImport(AppKit)
+    import AppKit
+#endif
+
 @available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *)
 public struct BuntingDetailsSheet: View {
     let environment: BuntingEnvironment
@@ -8,6 +14,7 @@ public struct BuntingDetailsSheet: View {
     let signatureVerified: Bool
     let configSource: ConfigSource?
     let localID: String
+    let userFingerprint: String?
     let lastFetchTime: Date?
     let etag: String?
     let showResetIdentity: Bool
@@ -18,7 +25,8 @@ public struct BuntingDetailsSheet: View {
     @State private var selectedEnvironment: BuntingEnvironment
     
     @State private var showResetConfirmation = false
-    
+    @State private var fingerprintCopied = false
+
     public init(
         environment: BuntingEnvironment,
         configVersion: String?,
@@ -26,6 +34,7 @@ public struct BuntingDetailsSheet: View {
         signatureVerified: Bool,
         configSource: ConfigSource? = nil,
         localID: String,
+        userFingerprint: String? = nil,
         lastFetchTime: Date?,
         etag: String?,
         showResetIdentity: Bool = false,
@@ -39,6 +48,7 @@ public struct BuntingDetailsSheet: View {
         self.signatureVerified = signatureVerified
         self.configSource = configSource
         self.localID = localID
+        self.userFingerprint = userFingerprint
         self.lastFetchTime = lastFetchTime
         self.etag = etag
         self.showResetIdentity = showResetIdentity
@@ -61,7 +71,7 @@ public struct BuntingDetailsSheet: View {
                         #if os(iOS)
                         .pickerStyle(.segmented)
                         #endif
-                        .onChange(of: selectedEnvironment) { newValue in
+                        .onChange(of: selectedEnvironment) { _, newValue in
                             onChangeEnvironment(newValue)
                         }
                     } else {
@@ -99,7 +109,41 @@ public struct BuntingDetailsSheet: View {
                         LabeledContent("Source", value: configSource.rawValue.capitalized)
                     }
                 }
-                
+
+                if let userFingerprint {
+                    Section {
+                        HStack {
+                            Text(userFingerprint)
+                                .font(.system(.caption, design: .monospaced))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .selectableText()
+                            #if os(iOS) || os(visionOS) || os(macOS)
+                                Spacer()
+                                Button {
+                                    copyToPasteboard(userFingerprint)
+                                    fingerprintCopied = true
+                                    Task {
+                                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                                        fingerprintCopied = false
+                                    }
+                                } label: {
+                                    Label(
+                                        fingerprintCopied ? "Copied" : "Copy",
+                                        systemImage: fingerprintCopied ? "checkmark" : "doc.on.doc"
+                                    )
+                                    .labelStyle(.iconOnly)
+                                }
+                                .buttonStyle(.borderless)
+                            #endif
+                        }
+                    } header: {
+                        Text("Fingerprint")
+                    } footer: {
+                        Text("Paste into the Bunting admin to see how every flag resolved for this device.")
+                    }
+                }
+
                 if etag != nil || lastFetchTime != nil {
                     Section {
                         if let last = lastFetchTime {
@@ -130,7 +174,7 @@ public struct BuntingDetailsSheet: View {
                             .font(.system(.caption, design: .monospaced))
                             .lineLimit(1)
                             .truncationMode(.middle)
-                            .textSelection(.enabled)
+                            .selectableText()
                     }
                     
                     if showResetIdentity, let onResetIdentity {
@@ -192,6 +236,17 @@ public struct BuntingDetailsSheet: View {
             return .automatic
         #endif
     }
+
+    #if os(iOS) || os(visionOS) || os(macOS)
+        private func copyToPasteboard(_ value: String) {
+            #if os(macOS)
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(value, forType: .string)
+            #else
+                UIPasteboard.general.string = value
+            #endif
+        }
+    #endif
 }
 
 #Preview("Details Sheet Example") {
@@ -201,6 +256,7 @@ public struct BuntingDetailsSheet: View {
         publishedAt: ISO8601DateFormatter().date(from: "2025-01-15T10:00:00Z"),
         signatureVerified: true,
         localID: "8F6B4D3C-2A1B-4E0F-98C1-1234567890AB",
+        userFingerprint: "2025-01-15.1.14D9A2C47B",
         lastFetchTime: Date(timeIntervalSinceNow: -3600),
         etag: "W/\"abcd1234\"",
         showResetIdentity: true,

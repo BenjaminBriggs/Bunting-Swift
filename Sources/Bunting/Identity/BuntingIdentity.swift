@@ -89,7 +89,7 @@ actor BuntingIdentity {
             query[kSecAttrAccessGroup as String] = accessGroup
         }
 
-        var attributes: [String: Any] = [
+        let attributes: [String: Any] = [
             kSecValueData as String: data
         ]
 

@@ -217,7 +217,10 @@ func fetchSignature(from url: URL) throws -> String {
 
 private func synchronousGET(_ url: URL) throws -> (Data, HTTPURLResponse) {
     let semaphore = DispatchSemaphore(value: 0)
-    var result: Result<(Data, HTTPURLResponse), Error>?
+    // The completion handler runs on a URLSession delegate queue, but the
+    // semaphore guarantees `result` is written before `wait()` returns and
+    // read only after — there is no concurrent access.
+    nonisolated(unsafe) var result: Result<(Data, HTTPURLResponse), Error>?
 
     var request = URLRequest(url: url)
     request.cachePolicy = .reloadIgnoringLocalCacheData

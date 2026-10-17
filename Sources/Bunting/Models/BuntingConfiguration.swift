@@ -51,6 +51,29 @@ public struct BuntingConfiguration: Decodable, Sendable {
     /// to gradually roll out features to a percentage of users.
     public let rollouts: [String: Rollout]
 
+    /// Creates a configuration in memory, without decoding a signed artifact
+    ///
+    /// Primarily for ``Bunting/preview(configuration:environment:context:overrides:localID:customAttributes:)``
+    /// and tests — production configurations are always decoded from the
+    /// fetched, signature-verified `config.json`.
+    public init(
+        schemaVersion: Int = 1,
+        configVersion: String,
+        publishedAt: Date = Date(),
+        appIdentifier: String = "preview",
+        flags: [String: Flag],
+        tests: [String: Test] = [:],
+        rollouts: [String: Rollout] = [:]
+    ) {
+        self.schemaVersion = schemaVersion
+        self.configVersion = configVersion
+        self.publishedAt = publishedAt
+        self.appIdentifier = appIdentifier
+        self.flags = flags
+        self.tests = tests
+        self.rollouts = rollouts
+    }
+
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
         case configVersion = "config_version"
@@ -62,8 +85,8 @@ public struct BuntingConfiguration: Decodable, Sendable {
     }
 }
 
-// The custom Decodable init lives in an extension so the synthesized memberwise
-// initializer stays available (an init in the main body would suppress it).
+// The custom Decodable init lives in an extension to keep it out of the way of
+// the public memberwise initializer above (which supersedes the synthesized one).
 extension BuntingConfiguration {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)

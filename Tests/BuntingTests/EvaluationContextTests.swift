@@ -7,6 +7,7 @@ import Testing
 /// runtime context. Runs on the macOS test host, so `current()` must report the
 /// desktop form factor and the `apple` manufacturer.
 @Suite("EvaluationContext")
+@MainActor
 struct EvaluationContextTests {
 
     @Test("current() reports lowercase platform, desktop class, apple manufacturer on the macOS host")

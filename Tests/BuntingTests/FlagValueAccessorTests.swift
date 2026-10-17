@@ -5,13 +5,10 @@ import Testing
 
 /// `Bunting`'s typed accessors (`bool`, `string`, `int`, `double`, `date`,
 /// `jsonData`) each do `evaluateFlagSync(...)?.<caseValue> ?? defaultValue`
-/// (see `Bunting.swift`). `Bunting` itself can't be instantiated in-process —
-/// its initializer is `private` and requires a `BuntingConfig.plist` in
-/// `Bundle.main` (absent under `swift test`) plus live Keychain/network
-/// access — so this suite pins the wrong-type-returns-nil contract directly
-/// on the `FlagValue` extension accessors, which is the exact code path the
-/// facade falls back through. See the task report for the full facade-level
-/// gap writeup.
+/// (see `Bunting.swift`). This suite pins the wrong-type-returns-nil contract
+/// directly on the `FlagValue` extension accessors, which is the exact code
+/// path the facade falls back through. Facade-level coverage (via
+/// `Bunting.preview(...)`) lives in `BuntingFacadeTests`.
 @Suite("FlagValue typed accessors")
 struct FlagValueAccessorTests {
 

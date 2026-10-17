@@ -149,6 +149,25 @@ struct MyView: View {
 }
 ```
 
+## SwiftUI Previews & Tests
+
+`Bunting.preview(...)` builds a self-contained instance — no network, Keychain,
+UserDefaults, or disk. `refresh()` is a no-op, overrides are in-memory only, and
+bucketing is deterministic:
+
+```swift
+#Preview {
+    MyFeatureView()
+        .environment(\.bunting, .preview(
+            configuration: myInMemoryConfig,   // BuntingConfiguration(configVersion:flags:...)
+            overrides: ["feature/enabled": .bool(true)]
+        ))
+}
+```
+
+`BuntingInfoView`/`BuntingDebugView` read `\.bunting`, so this also previews
+the debug UI with populated data.
+
 ## Debugging Tips
 
 ### Check Configuration Status
@@ -190,6 +209,12 @@ try? Bunting.configure(environment: .development)
 let value = Bunting.shared.bool("feature/x", default: false)
 ```
 
+This is easy to miss because it never crashes: if the plist can't be loaded,
+the auto-created instance silently serves call-site defaults (with an os_log
+error), and anything that captured it — including the `\.bunting` environment
+default, which latches on first read — keeps the old instance even after
+`configure` replaces `shared`.
+
 ### Not providing a default value
 
 ```swift
@@ -204,6 +229,7 @@ let message = Bunting.shared.string("ui/message", default: "Hello")
 
 ```
 Error thrown from configure(): BuntingError.invalidConfiguration
+Without configure(): Bunting.shared logs an error and serves defaults (no fetching)
 
 Fix: Select BuntingConfig.plist in Xcode → File Inspector → check Target Membership
 ```

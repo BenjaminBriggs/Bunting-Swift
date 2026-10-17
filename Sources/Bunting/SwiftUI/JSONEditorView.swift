@@ -5,7 +5,7 @@ import SwiftUI
 struct JSONEditorView: View {
     @Binding var text: String
     var body: some View {
-        TextEditor(text: $text)
+        editor
             .font(.system(.body, design: .monospaced))
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -18,6 +18,16 @@ struct JSONEditorView: View {
             }
     }
     
+    /// tvOS and watchOS have no TextEditor; a vertically growing TextField stands in.
+    @ViewBuilder
+    private var editor: some View {
+        #if os(tvOS) || os(watchOS)
+        TextField("JSON", text: $text, axis: .vertical)
+        #else
+        TextEditor(text: $text)
+        #endif
+    }
+
     private func prettyPrintedJSON(_ text: String) -> String? {
         guard let data = text.data(using: .utf8) else { return nil }
         guard let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }

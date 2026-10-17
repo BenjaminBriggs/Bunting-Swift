@@ -58,3 +58,6 @@ playground.xcworkspace
 
 # Claude Code local-only notes (references the out-of-repo Bunting parent docs)
 CLAUDE.local.md
+
+# ExampleLocal bootstrap, generated per machine by scripts/local-bootstrap.sh
+ExampleLocal/BuntingExampleLocal/BuntingConfig.plist

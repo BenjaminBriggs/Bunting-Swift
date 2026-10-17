@@ -120,6 +120,15 @@ struct MyApp: App {
 }
 ```
 
+`configure` throws if `BuntingConfig.plist` is missing or invalid, so a broken
+bundle fails loudly. If you skip `configure` entirely, the first access to
+`Bunting.shared` auto-creates a production instance — and if the plist can't be
+loaded there (missing target membership, or a host like Xcode Previews), it
+logs an error and serves call-site defaults with no fetching rather than
+crashing. Configure before the first `shared` access; anything that latched the
+earlier instance (such as the `\.bunting` environment default) won't see the
+new one.
+
 ### 3. Use Flags
 
 Flag accessors are synchronous — no `await` needed:
@@ -264,6 +273,7 @@ Shows:
 - Config version and publication date
 - Signature verification status and config source (fetched/cache/seed)
 - Device identity (local ID)
+- Config fingerprint, with a copy button for pasting into the admin or a support ticket
 - Pull-to-refresh support
 
 ### BuntingDebugView (Interactive)
@@ -304,6 +314,44 @@ struct MyView: View {
     }
 }
 ```
+
+## SwiftUI Previews & Testing
+
+`Bunting.preview(...)` creates a self-contained instance that never touches the
+network, Keychain, UserDefaults, or disk — build a configuration in memory and
+inject it into the environment:
+
+```swift
+#Preview {
+    MyFeatureView()
+        .environment(\.bunting, .preview(
+            configuration: BuntingConfiguration(
+                configVersion: "2026-01-01.1",
+                flags: [
+                    "feature/new_design": Flag(
+                        type: .boolean,
+                        description: nil,
+                        development: EnvironmentConfig(default: .boolean(true), variants: []),
+                        beta: EnvironmentConfig(default: .boolean(true), variants: []),
+                        production: EnvironmentConfig(default: .boolean(false), variants: [])
+                    )
+                ]
+            ),
+            overrides: ["feature/other": .bool(true)]
+        ))
+}
+```
+
+`BuntingInfoView` and `BuntingDebugView` read `\.bunting` from the environment,
+so the same injection previews them with realistic data. On a preview instance,
+`refresh()` is a no-op, overrides live in memory only, and test/rollout
+bucketing is deterministic (a fixed default `localID`). The same factory works
+in unit tests to exercise code that takes a `Bunting` instance.
+
+Without a plist, `Bunting.shared` no longer crashes: it logs an error and
+serves call-site defaults (see [Configure Bunting](#2-configure-bunting)), so
+previews that reach `Bunting.shared` render the unconfigured state instead of
+crashing the preview agent.
 
 ## Event Observability
 

@@ -81,9 +81,12 @@ public final class Bunting {
     public private(set) var cachedLocalID: UUID?
 
     // MARK: - Internal components
-    @ObservationIgnored private let identity: BuntingIdentity
-    @ObservationIgnored private let configStore: ConfigStore
-    @ObservationIgnored private let overridesStore: OverridesStore
+    // All three are `nil` on preview instances (no Keychain, UserDefaults, disk,
+    // or network). An unconfigured fallback instance (see ``shared``) has a `nil`
+    // `configStore` only: flags resolve to defaults and overrides, no fetching.
+    @ObservationIgnored private let identity: BuntingIdentity?
+    @ObservationIgnored private let configStore: ConfigStore?
+    @ObservationIgnored private let overridesStore: OverridesStore?
     @ObservationIgnored private let memoizationCache: MemoizationCache
     @ObservationIgnored private var overridesSnapshot: [String: OverrideValue] = [:]
     @ObservationIgnored private var overridesVersion: Int = 0
@@ -105,7 +108,7 @@ public final class Bunting {
             // Update ConfigStore's delegate reference
             let delegate = eventsDelegate
             Task {
-                await configStore.setEventsDelegate(delegate)
+                await configStore?.setEventsDelegate(delegate)
             }
         }
     }
@@ -178,56 +181,117 @@ public final class Bunting {
     }
 
     // MARK: - Initialisation
+
+    /// Designated initialiser. Passing `nil` components degrades the instance:
+    /// a `nil` `configStore` disables fetching and cache I/O (flags resolve from
+    /// `initialConfiguration`, overrides, and call-site defaults); `nil`
+    /// `identity`/`overridesStore` disable Keychain and UserDefaults access.
+    /// Preview instances pass all three as `nil` with state injected up front.
     private init(
+        environment: BuntingEnvironment,
+        context: EvaluationContext,
+        customAttributeResolver: @escaping EvaluationContext.CustomAttributeResolver,
+        identity: BuntingIdentity?,
+        configStore: ConfigStore?,
+        overridesStore: OverridesStore?,
+        initialConfiguration: BuntingConfiguration? = nil,
+        initialConfigSource: ConfigSource? = nil,
+        initialOverrides: [String: OverrideValue] = [:],
+        initialLocalID: UUID? = nil
+    ) {
+        self.environment = environment
+        self.context = context
+        self.customAttributeResolver = customAttributeResolver
+        self.identity = identity
+        self.configStore = configStore
+        self.overridesStore = overridesStore
+        self.memoizationCache = MemoizationCache()
+        self.configuration = initialConfiguration
+        self.configSource = initialConfigSource
+        self.overridesSnapshot = initialOverrides
+        self.cachedLocalID = initialLocalID
+
+        // Preview instances have no backing components: their state was injected
+        // above, so there is nothing to prime and nothing to poll for.
+        if identity != nil || configStore != nil || overridesStore != nil {
+            primeSnapshots()
+            setupForegroundObserver()
+        }
+    }
+
+    /// Standard path: loads the bootstrap plist and stands up the real components.
+    private convenience init(
         environment: BuntingEnvironment,
         context: EvaluationContext,
         keychainAccessGroup: String?,
         customAttributeResolver: @escaping EvaluationContext.CustomAttributeResolver
     ) throws {
-        self.environment = environment
-        self.context = context
-        self.customAttributeResolver = customAttributeResolver
-
-        // Initialise components
-        self.identity = BuntingIdentity(keychainAccessGroup: keychainAccessGroup)
         let bootstrapConfig = try BootstrapConfig.load()
-        self.configStore = try ConfigStore(bootstrapConfig: bootstrapConfig)
-        self.overridesStore = OverridesStore()
-        self.memoizationCache = MemoizationCache()
+        let configStore = try ConfigStore(bootstrapConfig: bootstrapConfig)
+        self.init(
+            environment: environment,
+            context: context,
+            customAttributeResolver: customAttributeResolver,
+            identity: BuntingIdentity(keychainAccessGroup: keychainAccessGroup),
+            configStore: configStore,
+            overridesStore: OverridesStore()
+        )
+    }
 
-        // Prime snapshots asynchronously
+    /// Primes the in-memory snapshots from whichever components exist.
+    private func primeSnapshots() {
         Task { [weak self] in
             guard let self else { return }
-            await self.configStore.loadCachedConfigIfNeeded()
-            await self.overridesStore.loadOverridesIfNeeded()
+            await self.configStore?.loadCachedConfigIfNeeded()
+            await self.overridesStore?.loadOverridesIfNeeded()
 
             // Load initial snapshots
-            let configState = await self.configStore.getConfigState()
-            let overrides = await self.overridesStore.getAllOverrides()
-            let id = try? await self.identity.getLocalID()
-
-            await MainActor.run {
-                self.configuration = configState.configuration
-                self.configSource = configState.source
-                self.signatureVerified = configState.signatureVerified
-                self.lastFetchTime = configState.lastFetchTime
-                self.etag = configState.etag
-                self.overridesSnapshot = overrides
-                self.cachedLocalID = id
-                self.transientLocalID = nil
+            let configState = await self.configStore?.getConfigState()
+            let overrides = await self.overridesStore?.getAllOverrides()
+            let id: UUID?
+            if let identity = self.identity {
+                id = try? await identity.getLocalID()
+            } else {
+                id = nil
             }
 
-            #if DEBUG
-                if id == nil {
-                    assertionFailure(
+            await MainActor.run {
+                if let configState {
+                    self.configuration = configState.configuration
+                    self.configSource = configState.source
+                    self.signatureVerified = configState.signatureVerified
+                    self.lastFetchTime = configState.lastFetchTime
+                    self.etag = configState.etag
+                }
+                if let overrides {
+                    self.overridesSnapshot = overrides
+                }
+                if self.identity != nil {
+                    self.cachedLocalID = id
+                    self.transientLocalID = nil
+                }
+            }
+
+            if self.identity != nil, id == nil {
+                if self.configStore != nil {
+                    #if DEBUG
+                        assertionFailure(
+                            "Bunting: Failed to read/write Local ID from Keychain. Ensure the app can access Keychain (entitlements, sandbox)."
+                        )
+                    #endif
+                } else {
+                    // Unconfigured fallback instance — already degraded, so log
+                    // instead of asserting (Xcode Previews can't access Keychain).
+                    BuntingLog.core.error(
                         "Bunting: Failed to read/write Local ID from Keychain. Ensure the app can access Keychain (entitlements, sandbox)."
                     )
                 }
-            #endif
+            }
 
             // Trigger an initial refresh (rate-limited by store)
-            try? await self.configStore.refresh()
-            let refreshed = await self.configStore.getConfigState()
+            guard let configStore = self.configStore else { return }
+            try? await configStore.refresh()
+            let refreshed = await configStore.getConfigState()
             await MainActor.run {
                 self.configuration = refreshed.configuration
                 self.configSource = refreshed.source
@@ -236,9 +300,6 @@ public final class Bunting {
                 self.etag = refreshed.etag
             }
         }
-
-        // Setup foreground observer for periodic polling
-        setupForegroundObserver()
     }
 
     // MARK: - Foreground Polling
@@ -281,19 +342,42 @@ public final class Bunting {
     /// - No keychain access group
     /// - No custom attributes
     ///
+    /// This accessor never traps. If `BuntingConfig.plist` cannot be loaded from
+    /// the main bundle (missing target membership, or a host process like Xcode
+    /// Previews whose main bundle isn't your app), it logs an error and returns
+    /// an unconfigured instance: every flag read returns its call-site default,
+    /// overrides still work and persist, ``refresh()`` is a no-op, and status
+    /// properties (``configVersion``, ``configSource``, …) stay `nil`.
+    ///
     /// It's recommended to call ``configure(environment:context:keychainAccessGroup:customAttributes:)``
-    /// early in your app lifecycle to use custom settings.
+    /// early in your app lifecycle to use custom settings — it throws, so a
+    /// misconfigured bundle fails loudly instead of silently serving defaults.
     ///
     /// - Returns: The shared `Bunting` instance
     public static var shared: Bunting {
         if let existing = _shared { return existing }
-        // Create with default configuration
-        let bunting = try! Bunting(
-            environment: .production,
-            context: .current(),
-            keychainAccessGroup: nil,
-            customAttributeResolver: { _ in false }
-        )
+        let bunting: Bunting
+        do {
+            // Create with default configuration
+            bunting = try Bunting(
+                environment: .production,
+                context: .current(),
+                keychainAccessGroup: nil,
+                customAttributeResolver: { _ in false }
+            )
+        } catch {
+            BuntingLog.core.error(
+                "Bunting.shared could not load BuntingConfig.plist from the main bundle (\(String(describing: error), privacy: .public)). Serving flag defaults with no fetching. Call Bunting.configure(...) at launch, or check the plist's target membership."
+            )
+            bunting = Bunting(
+                environment: .production,
+                context: .current(),
+                customAttributeResolver: { _ in false },
+                identity: BuntingIdentity(keychainAccessGroup: nil),
+                configStore: nil,
+                overridesStore: OverridesStore()
+            )
+        }
         _shared = bunting
         return bunting
     }
@@ -302,6 +386,12 @@ public final class Bunting {
     ///
     /// Call this once at app startup to configure flag evaluation before accessing any flags.
     /// If not called, the shared instance will be auto-created with default settings.
+    ///
+    /// Calling this replaces any previously auto-created shared instance (including
+    /// the unconfigured fallback ``shared`` creates when `BuntingConfig.plist` is
+    /// missing). Anything that captured the old instance — such as SwiftUI's
+    /// `\.bunting` environment default, which latches on first read — keeps the
+    /// old reference, so configure before the first ``shared`` access.
     ///
     /// - Parameters:
     ///   - environment: The active environment (development, beta, or production)
@@ -334,12 +424,76 @@ public final class Bunting {
         keychainAccessGroup: String? = nil,
         customAttributes: @escaping EvaluationContext.CustomAttributeResolver = { _ in false }
     ) throws {
+        if _shared != nil {
+            BuntingLog.core.notice(
+                "Bunting.configure(...) is replacing an existing shared instance; anything holding the old reference will not see the new configuration."
+            )
+        }
         let resolvedContext = context ?? .current()
         _shared = try Bunting(
             environment: environment,
             context: resolvedContext,
             keychainAccessGroup: keychainAccessGroup,
             customAttributeResolver: customAttributes
+        )
+    }
+
+    // MARK: - Previews & Testing
+
+    /// Creates a self-contained instance for SwiftUI previews and tests
+    ///
+    /// The returned instance never touches the network, Keychain, UserDefaults,
+    /// or disk: flags evaluate against the supplied `configuration` (test and
+    /// rollout variants bucket deterministically via `localID`), overrides live
+    /// in memory only, ``refresh()`` is a no-op, and ``resetIdentity()`` rotates
+    /// the identity in memory without throwing.
+    ///
+    /// When a `configuration` is supplied, ``configSource`` reports
+    /// ``ConfigSource/seed`` (the closest match for "supplied locally, not
+    /// runtime-verified") and ``signatureVerified`` is `false`.
+    ///
+    /// ## Example
+    /// ```swift
+    /// #Preview {
+    ///     MyFeatureView()
+    ///         .environment(\.bunting, .preview(
+    ///             configuration: myConfig,
+    ///             overrides: ["feature/new_design": .bool(true)]
+    ///         ))
+    /// }
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - configuration: In-memory configuration to evaluate flags against.
+    ///     `nil` renders the unconfigured state (all reads return defaults).
+    ///   - environment: The active environment. Defaults to `.development`.
+    ///   - context: Evaluation context. Defaults to ``EvaluationContext/current()``.
+    ///   - overrides: Initial in-memory overrides.
+    ///   - localID: Device identity used for bucketing. Defaults to a fixed
+    ///     UUID so previews are stable; pass your own to explore other buckets.
+    ///   - customAttributes: Closure resolving custom flag conditions.
+    /// - Returns: A `Bunting` instance detached from the shared singleton
+    public static func preview(
+        configuration: BuntingConfiguration? = nil,
+        environment: BuntingEnvironment = .development,
+        context: EvaluationContext? = nil,
+        overrides: [String: OverrideValue] = [:],
+        // Fixed default identity so test/rollout bucketing is deterministic
+        // across preview reloads and test runs.
+        localID: UUID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)),
+        customAttributes: @escaping EvaluationContext.CustomAttributeResolver = { _ in false }
+    ) -> Bunting {
+        Bunting(
+            environment: environment,
+            context: context ?? .current(),
+            customAttributeResolver: customAttributes,
+            identity: nil,
+            configStore: nil,
+            overridesStore: nil,
+            initialConfiguration: configuration,
+            initialConfigSource: configuration == nil ? nil : .seed,
+            initialOverrides: overrides,
+            initialLocalID: localID
         )
     }
 
@@ -395,7 +549,6 @@ public final class Bunting {
     /// - Returns: The flag value or default
     public func string(_ key: String, default defaultValue: String) -> String {
         evaluateFlagSync(key, default: .string(defaultValue))?.stringValue ?? defaultValue
-            ?? defaultValue
     }
 
     /// Evaluates a date flag (ISO8601 formatted)
@@ -521,8 +674,11 @@ public final class Bunting {
     /// This method is called automatically when the app enters the foreground.
     /// Call explicitly to force an immediate refresh.
     ///
+    /// On unconfigured or preview instances (no backing store) this is a no-op.
+    ///
     /// - Note: This is an async operation that does not block the main thread
     public func refresh() async {
+        guard let configStore else { return }
         try? await configStore.refresh()
         let configState = await configStore.getConfigState()
         await MainActor.run {
@@ -611,7 +767,7 @@ public final class Bunting {
         memoizationCache.invalidate(flagKey: key)
 
         Task {
-            await overridesStore.setOverride(key, value: override)
+            await overridesStore?.setOverride(key, value: override)
         }
     }
 
@@ -632,7 +788,7 @@ public final class Bunting {
         memoizationCache.invalidate(flagKey: key)
 
         Task {
-            await overridesStore.clearOverride(key)
+            await overridesStore?.clearOverride(key)
         }
     }
 
@@ -656,7 +812,7 @@ public final class Bunting {
         memoizationCache.invalidateAll()
 
         Task {
-            await overridesStore.clearAll()
+            await overridesStore?.clearAll()
         }
     }
 
@@ -674,8 +830,16 @@ public final class Bunting {
     ///
     /// - Throws: If Keychain operations fail
     ///
-    /// - Note: This is useful for testing to simulate a new device or user reset scenario
+    /// - Note: This is useful for testing to simulate a new device or user reset scenario.
+    ///   Preview instances have no Keychain-backed identity; there the identity is
+    ///   rotated in memory and this never throws.
     public func resetIdentity() async throws {
+        guard let identity else {
+            cachedLocalID = UUID()
+            transientLocalID = nil
+            memoizationCache.invalidateAll()
+            return
+        }
         try await identity.resetIdentity()
         let id = try? await identity.getLocalID()
         await MainActor.run {

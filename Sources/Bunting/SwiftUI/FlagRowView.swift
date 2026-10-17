@@ -58,108 +58,142 @@ public struct FlagRowView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             // Header
-            HStack {
+            HStack(alignment: .top) {
                 VStack(alignment: .leading) {
-                    Text(displayName)
-                        .font(.headline)
-                    
-                    if mode == .debug {
+                    Text(type.rawValue)
+                        .font(.caption)
+                        .monospaced()
+                        .bold()
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.blue.opacity(0.1))
+                        .foregroundStyle(.blue)
+                        .clipShape(Capsule())
+
+                    if let key = key.split(separator: "/").last {
                         Text(key)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .font(.body)
+                            .monospaced()
+                            .bold()
                     }
                 }
-            
+
                 Spacer()
 
-                Text(type.rawValue)
-                    .font(.caption2)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.blue.opacity(0.2))
-                    .foregroundStyle(.blue)
-                    .clipShape(Capsule())
-
-                    if mode == .debug {
-                        if hasOverride {
-                            Button(role: .destructive) {
-                                onClearOverride?()
-                            } label: {
-                                Image(systemName: "xmark")
-                            }
-                            .buttonStyle(.borderedProminent)
-                        } else {
-                            Button {
-                                initializeEditorValues()
-                                if type == .json {
-                                    jsonEditorText = stringValue.isEmpty ? effectiveValue : stringValue
-                                    showJSONEditor = true
-                                } else {
-                                    isEditingOverride = true
-                                }
-                            } label: {
-                                Image(systemName: "pencil")
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(isEditingOverride == true)
+                if mode == .debug {
+                    if hasOverride {
+                        Button(role: .destructive) {
+                            onClearOverride?()
+                        } label: {
+                            Image(systemName: "xmark")
                         }
-                }
-            }
-
-            if isEditingOverride {
-                VStack(spacing: 8) {
-                        editorView
-                            .font(.system(.body, design: .monospaced))
-                    .padding(8)
-                    .background(Color.secondary.opacity(0.1))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    HStack {
-                        Button("Cancel") { isEditingOverride = false }.buttonStyle(.bordered)
-                        Spacer()
-                        Button("Set Override") { saveOverride(); isEditingOverride = false }
-                            .buttonStyle(.borderedProminent)
+                        .buttonStyle(.bordered)
+                    } else {
+                        Button {
+                            initializeEditorValues()
+                            if type == .json {
+                                jsonEditorText = stringValue.isEmpty ? effectiveValue : stringValue
+                                showJSONEditor = true
+                            } else {
+                                isEditingOverride = true
+                            }
+                        } label: {
+                            Image(systemName: "pencil")
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(isEditingOverride == true)
                     }
                 }
-            } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(effectiveValue)
-                        .font(.system(.body, design: .monospaced))
-                        .lineLimit(4)
-                        .padding(8)
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 10)
+
+            Text(effectiveValue)
+                .font(.system(.body, design: .monospaced))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal)
+                .padding(.vertical)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .top) {
                     if let title = sourceBadgeTitle {
-                        Text(title)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Rectangle()
+                                .fill(sourceBadgeColor.opacity(0.2))
+                                .frame(height: 2)
+                            Text(title)
+                                .font(.caption2)
+                                .padding(.horizontal, 6)
+                                .background(sourceBadgeColor.opacity(0.2))
+                                .foregroundStyle(sourceBadgeColor)
+                                .clipShape(
+                                    UnevenRoundedRectangle(
+                                        bottomLeadingRadius: 7
+                                    )
+                                )
+                                .frame(
+                                    maxWidth: .infinity,
+                                    alignment: .trailing
+                                )
+                        }
+                    }
+                }
+                .background(Color.secondary.opacity(0.05))
+        }
+        .listRowInsets(.init(top: 0, leading: 0, bottom: 0, trailing: 0))
+        .fullWidthListRowSeparator()
+        .sheet(isPresented: $isEditingOverride) {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading) {
+                        Text(type.rawValue)
                             .font(.caption2)
                             .padding(.horizontal, 6)
-                            .padding(.top, 2)
-                            .background(sourceBadgeColor.opacity(0.2))
-                            .foregroundStyle(sourceBadgeColor)
-                            .clipShape(UnevenRoundedRectangle(topTrailingRadius: 7))
-                            .frame(
-                                maxWidth: .infinity,
-                                alignment: .leading
-                            )
-                        Rectangle()
-                            .fill(sourceBadgeColor.opacity(0.2))
-                            .frame(height: 2)
+                            .padding(.vertical, 2)
+                            .background(Color.blue.opacity(0.2))
+                            .foregroundStyle(.blue)
+                            .clipShape(Capsule())
+
+                        Text(key)
+                            .font(.body)
+                            .monospaced()
+                            .bold()
+
+                        editorView
+                            .padding()
+                            .background(Color.secondary.opacity(0.05))
+                            .clipShape(.rect(cornerRadius: 12))
+                    }
+                    .padding()
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { isEditingOverride = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") {
+                            saveOverride()
+                            isEditingOverride = false
+                            showJSONEditor = false
+                        }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.secondary.opacity(0.1))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
             }
+            .presentationDetents([.medium])
         }
-        .padding(.vertical, 4)
         .sheet(isPresented: $showJSONEditor) {
             NavigationStack {
                 JSONEditorView(text: $jsonEditorText)
                     .padding()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .navigationTitle("Edit JSON")
-                    #if os(iOS)
-                        .navigationBarTitleDisplayMode(.inline)
-                    #endif
+#if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+#endif
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("Cancel") { showJSONEditor = false }
@@ -186,27 +220,34 @@ public struct FlagRowView: View {
                 .textFieldStyle(.plain)
         case .integer:
             VStack(alignment: .leading, spacing: 8) {
-                TextField("Integer", value: $intValue, formatter: intFormatter)
-                    .textFieldStyle(.plain)
-                    #if canImport(UIKit)
-                    .keyboardType(.numberPad)
-                    #endif
+#if os(tvOS)
+                integerField
+#else
+                Stepper(value: $intValue) { integerField }
+#endif
             }
         case .double:
             VStack(alignment: .leading, spacing: 8) {
-                TextField("Double", value: $doubleValue, formatter: doubleFormatter)
-                    .textFieldStyle(.plain)
-                    #if canImport(UIKit)
-                    .keyboardType(.decimalPad)
-                    #endif
+#if os(tvOS)
+                doubleField
+#else
+                Stepper(value: $doubleValue) { doubleField }
+#endif
             }
         case .date:
+#if os(tvOS)
+            TextField("ISO 8601 date", text: isoDateText)
+                .textFieldStyle(.plain)
+#else
             DatePicker(
                 "Date",
                 selection: $dateValue,
                 displayedComponents: [.date, .hourAndMinute]
             )
+#if !os(watchOS)
             .datePickerStyle(.compact)
+#endif
+#endif
         case .json:
             VStack(alignment: .leading, spacing: 8) {
                 Text(stringValue.isEmpty ? effectiveValue : stringValue)
@@ -227,6 +268,36 @@ public struct FlagRowView: View {
             }
         }
     }
+
+    private var integerField: some View {
+        TextField("Integer", value: $intValue, formatter: intFormatter)
+            .textFieldStyle(.plain)
+#if os(iOS) || os(tvOS) || os(visionOS)
+            .keyboardType(.numberPad)
+#endif
+    }
+
+    private var doubleField: some View {
+        TextField("Double", value: $doubleValue, formatter: doubleFormatter)
+            .textFieldStyle(.plain)
+#if os(iOS) || os(tvOS) || os(visionOS)
+            .keyboardType(.decimalPad)
+#endif
+    }
+
+#if os(tvOS)
+    /// tvOS has no DatePicker, so dates are edited as ISO 8601 text.
+    private var isoDateText: Binding<String> {
+        Binding(
+            get: { ISO8601DateFormatter().string(from: dateValue) },
+            set: { text in
+                if let date = ISO8601DateFormatter().date(from: text) {
+                    dateValue = date
+                }
+            }
+        )
+    }
+#endif
 
     // MARK: - Formatters
     private var intFormatter: NumberFormatter {
