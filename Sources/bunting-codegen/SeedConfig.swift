@@ -188,16 +188,53 @@ extension SeedFlag {
     /// JavaScript's `Number.MIN_SAFE_INTEGER...Number.MAX_SAFE_INTEGER`.
     static let safeIntegerRange = -9_007_199_254_740_991...9_007_199_254_740_991
 
-    /// Parses `YYYY-MM-DDTHH:MM:SSZ` with optional fractional seconds. UTC offsets
-    /// other than `Z` and date-only strings are not valid wire dates.
+    /// Parses `YYYY-MM-DDTHH:MM:SSZ` with up to three fractional-second digits,
+    /// naming a real calendar date and time (year 0001-9999, month 1-12, day
+    /// within the month counting leap years, hour 0-23, minute and second 0-59).
+    /// UTC offsets,
+    /// date-only strings, year 0000, `24:00`, leap seconds and finer fractions
+    /// are not valid wire dates. The fields are checked here rather than by
+    /// ISO8601DateFormatter, which accepts `24:00` and rolls Feb 30 into March.
     static func parseISOInstant(_ string: String) -> Date? {
-        let pattern = /[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z/
-        guard let match = string.wholeMatch(of: pattern) else { return nil }
-        let formatter = ISO8601DateFormatter()
-        if match.output.1 != nil {
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let pattern =
+            /([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]{1,3})?Z/
+        guard let match = string.wholeMatch(of: pattern),
+            let year = Int(match.output.1), let month = Int(match.output.2),
+            let day = Int(match.output.3), let hour = Int(match.output.4),
+            let minute = Int(match.output.5), let second = Int(match.output.6),
+            year >= 1, (1...12).contains(month), day >= 1,
+            day <= daysInMonth(month, year: year),
+            hour <= 23, minute <= 59, second <= 59
+        else { return nil }
+
+        let fraction = match.output.7.flatMap { Double("0" + $0) } ?? 0
+        let wholeSeconds =
+            daysSinceEpoch(year: year, month: month, day: day) * 86_400
+            + hour * 3_600 + minute * 60 + second
+        return Date(timeIntervalSince1970: Double(wholeSeconds) + fraction)
+    }
+
+    private static func daysInMonth(_ month: Int, year: Int) -> Int {
+        switch month {
+        case 2:
+            let isLeap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+            return isLeap ? 29 : 28
+        case 4, 6, 9, 11:
+            return 30
+        default:
+            return 31
         }
-        return formatter.date(from: string)
+    }
+
+    /// Days from 1970-01-01 in the proleptic Gregorian calendar (the calendar
+    /// JavaScript's Date uses), via Howard Hinnant's days_from_civil.
+    private static func daysSinceEpoch(year: Int, month: Int, day: Int) -> Int {
+        let shiftedYear = month <= 2 ? year - 1 : year
+        let era = (shiftedYear >= 0 ? shiftedYear : shiftedYear - 399) / 400
+        let yearOfEra = shiftedYear - era * 400
+        let dayOfYear = (153 * ((month + 9) % 12) + 2) / 5 + day - 1
+        let dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+        return era * 146_097 + dayOfEra - 719_468
     }
 }
 

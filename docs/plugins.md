@@ -72,7 +72,7 @@ To enable typed accessors, simply add `BuntingConfig.json` and rebuild.
 
 Flag values are interpreted by the flag's declared `type`, never by their shape. A flag is skipped (no accessor is generated, the rest of the seed still is) and the tool prints a `warning:` naming the flag when:
 - its `type` isn't one of `bool`, `string`, `int`, `double`, `date`, `json`
-- its development `default` is missing, `null`, or doesn't match the declared type: `bool` needs a JSON boolean; `int` a JSON number with no fractional part (`2.0` and `1e3` count) within ±(2^53 - 1); `double` any finite JSON number; `string` a JSON string; `json` a JSON string holding the JSON text (a raw object or array is invalid); and `date` a UTC instant in the form `2026-01-01T00:00:00Z`, optionally with fractional seconds (UTC offsets like `+01:00` and date-only strings are invalid)
+- its development `default` is missing, `null`, or doesn't match the declared type: `bool` needs a JSON boolean; `int` a JSON number with no fractional part (`2.0` and `1e3` count) within ±(2^53 - 1); `double` any finite JSON number; `string` a JSON string; `json` a JSON string holding the JSON text (a raw object or array is invalid); and `date` a UTC instant in the form `2026-01-01T00:00:00Z`, optionally with 1 to 3 fractional-second digits, naming a real calendar date and time in years 0001 to 9999 (UTC offsets like `+01:00`, date-only strings, year `0000`, `24:00`, second `60`, and dates like Feb 30 are invalid)
 - it uses the legacy `defaultValue` or `defaultdefault` key instead of `default`
 
 Skipped flags are also listed in the header comment of the generated file.

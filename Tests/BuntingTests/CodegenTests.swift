@@ -486,6 +486,15 @@ struct CodegenTests {
             "date_with_offset": Self.flag("date", "\"2026-01-01T02:00:00+02:00\""),
             "date_without_zone": Self.flag("date", "\"2026-01-01T00:00:00\""),
             "date_out_of_range": Self.flag("date", "\"2026-13-01T00:00:00Z\""),
+            "date_feb_30": Self.flag("date", "\"2026-02-30T00:00:00Z\""),
+            "date_feb_29_non_leap": Self.flag("date", "\"2026-02-29T00:00:00Z\""),
+            "date_feb_29_century": Self.flag("date", "\"1900-02-29T00:00:00Z\""),
+            "date_hour_24": Self.flag("date", "\"2026-01-01T24:00:00Z\""),
+            "date_minute_60": Self.flag("date", "\"2026-01-01T23:60:00Z\""),
+            "date_leap_second": Self.flag("date", "\"2026-12-31T23:59:60Z\""),
+            "date_four_digit_fraction": Self.flag("date", "\"2026-01-01T00:00:00.1234Z\""),
+            "date_empty_fraction": Self.flag("date", "\"2026-01-01T00:00:00.Z\""),
+            "date_year_zero": Self.flag("date", "\"0000-01-01T00:00:00Z\""),
             "null_default": Self.flag("bool", "null"),
             "not_an_object": "5",
             "no_development": "{\"type\": \"bool\"}",
@@ -498,7 +507,9 @@ struct CodegenTests {
             "legacy_bool", "int_from_string", "int_from_fraction", "bool_from_number",
             "double_from_bool", "string_from_number", "json_from_object", "int_above_safe_range",
             "int_min", "json_from_array", "date_not_iso", "date_without_time", "date_with_offset",
-            "date_without_zone", "date_out_of_range", "null_default", "not_an_object",
+            "date_without_zone", "date_out_of_range", "date_feb_30", "date_feb_29_non_leap",
+            "date_feb_29_century", "date_hour_24", "date_minute_60", "date_leap_second", "date_four_digit_fraction",
+            "date_empty_fraction", "date_year_zero", "null_default", "not_an_object",
             "no_development",
         ]
         for key in skipped {
@@ -554,7 +565,10 @@ struct CodegenTests {
             "t/date_plain": Self.flag("date", "\"2026-01-01T00:00:00Z\""),
             "t/date_fractional": Self.flag("date", "\"2026-01-01T00:00:00.250Z\""),
             "t/date_one_digit_fraction": Self.flag("date", "\"2026-01-01T00:00:00.5Z\""),
-            "t/date_nine_digit_fraction": Self.flag("date", "\"2026-01-01T00:00:00.123456789Z\""),
+            "t/date_three_digit_fraction": Self.flag("date", "\"2026-01-01T00:00:00.123Z\""),
+            "t/date_leap_day": Self.flag("date", "\"2024-02-29T23:59:59Z\""),
+            "t/date_year_one": Self.flag("date", "\"0001-01-01T00:00:00Z\""),
+            "t/date_century_leap_day": Self.flag("date", "\"2000-02-29T00:00:00Z\""),
         ])
         let output = try generate(seedJSON: seed)
         #expect(output.result.exitCode == 0)
@@ -582,11 +596,20 @@ struct CodegenTests {
             source.contains(
                 "_bunting.date(\"t/date_one_digit_fraction\", default: Date(timeIntervalSince1970: 1767225600.5))"
             ))
-        // Millisecond precision, like the reference decoder's Date.parse.
         #expect(
             source.contains(
-                "_bunting.date(\"t/date_nine_digit_fraction\", default: Date(timeIntervalSince1970: 1767225600.123))"
+                "_bunting.date(\"t/date_three_digit_fraction\", default: Date(timeIntervalSince1970: 1767225600.123))"
             ))
+        #expect(
+            source.contains(
+                "_bunting.date(\"t/date_leap_day\", default: Date(timeIntervalSince1970: 1709251199.0))"))
+        // Proleptic Gregorian, matching JavaScript's Date.parse.
+        #expect(
+            source.contains(
+                "_bunting.date(\"t/date_year_one\", default: Date(timeIntervalSince1970: -62135596800.0))"))
+        #expect(
+            source.contains(
+                "_bunting.date(\"t/date_century_leap_day\", default: Date(timeIntervalSince1970: 951782400.0))"))
     }
 
     // MARK: - Fallback mode
