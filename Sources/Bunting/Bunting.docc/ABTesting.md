@@ -19,6 +19,12 @@ Test variants use a deterministic bucketing algorithm:
 3. **Assign** the bucket to a test group based on percentage distribution
 4. **Return** the value for that group
 
+If the test's preconditions fail, the bucket lands past the groups' total (groups
+summing to under 100 leave a remainder of users outside the test), or the assigned
+group has no entry in the variant's `values`, the variant doesn't match and evaluation
+continues with the next variant, then the environment default. A test with no groups
+never matches.
+
 Because the device ID is stored in Keychain and syncs across devices (iCloud Keychain), the same user gets the same experience everywhere.
 
 ## Setting Up an A/B Test
@@ -50,7 +56,7 @@ Define your test in the configuration:
 
 **Key components:**
 - `salt`: Unique identifier for this test (change it to re-randomize buckets)
-- `groups`: Test groups with their percentage distribution
+- `groups`: Uniquely named test groups with whole-number percentages summing to at most 100
 - `conditions`: Optional preconditions (e.g., "iOS 18+ only")
 
 ### 2. Create a Flag with Test Variant

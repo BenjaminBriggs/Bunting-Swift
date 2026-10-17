@@ -61,11 +61,55 @@ The backing components are optional, giving three modes:
 3. **Variant loop**: retrieve the flag's `EnvironmentConfig` for the active environment,
    sort variants by ascending `order`, and evaluate each:
    - **Conditional**: all `conditions` must pass → return `value`.
-   - **Test**: all `conditions` must pass → bucket user → look up group name in `values`.
+   - **Test**: the test's `conditions` must pass → bucket user → return the assigned
+     group's entry in `values`. The variant matches only when the user lands in a group
+     **and** that group has a value; a remainder bucket (groups summing to under 100),
+     a valueless group, or a groupless test skips the variant and evaluation continues.
    - **Rollout**: all `conditions` must pass → bucket user → return `value` if bucket ≤ percentage.
+   - **Unrecognized**: a placeholder the decoder kept for a variant it couldn't
+     understand; it never matches.
 4. **Fallback**: return `EnvironmentConfig.default`.
 
 First match wins. No variant is reconsidered after a match.
+
+The config fingerprint's path functions (`pathCount`, `resolvePathIndex`) mirror this loop
+exactly: an unrecognized placeholder occupies one path that is never selected, a test
+contributes one path per group of the referenced test (none if the test is missing or
+groupless), and a group's path is selected only when that group has a value.
+
+### Config Decoding
+
+`BuntingConfiguration` decodes `config.json` by the v1 wire contract, mirroring the
+admin's reference decoder (`bunting-admin/src/lib/artifact-decoder.ts`; the conformance
+bundle's `decoding` set pins it). The artifact is first read into a raw JSON tree
+(`WireValue`), then `ArtifactDecoder` applies the rules entry by entry, so one bad entry
+never fails the container around it:
+
+- **Header (strict)**: invalid JSON, `schema_version` other than `1`, a missing
+  `config_version` or `app_identifier`, a `published_at` that isn't an ISO 8601 UTC
+  instant, or a `flags`/`tests`/`rollouts` container that isn't an object throws
+  `ConfigArtifactRejection`. `tests` and `rollouts` may be absent.
+- **Flags**: an unknown `type`, a missing environment, a `default` that doesn't match the
+  type, or `variants` that isn't an array skips the flag (it is left out of the
+  configuration, so accessors return the call-site default and the fingerprint omits it).
+- **Variants**: an unknown `type`, a missing or mistyped value, or a missing test/rollout
+  reference becomes a `VariantType.unrecognized` placeholder at the same `order`. A
+  variant without an integer `order` is dropped.
+- **Conditions**: an unknown `type` or `operator`, or `values` that aren't all strings,
+  becomes `Condition.unrecognized` (type and operator `.unrecognized`), which never
+  matches, including inside test and rollout preconditions.
+- **Tests and rollouts**: a missing salt, groups that aren't uniquely named integer
+  percentages summing to at most 100, or a rollout percentage that isn't an integer from
+  0 to 100 drops the entry; variants referencing it never match.
+- **Values (C2)**: decoded by the flag's declared type, never by JSON shape. `int`
+  accepts a whole number (`2.0` is `2`) within JavaScript's safe-integer range; `double`
+  accepts any finite number; `string` and `json` are strings taken verbatim; `date` is
+  `YYYY-MM-DDTHH:MM:SS[.fff]Z` on a real calendar date (fields checked one by one,
+  year 0001 or later, no `24:00`, no leap seconds, at most 3 fraction digits).
+- Unknown keys are ignored everywhere.
+
+Every skipped, dropped or unrecognized entry is reported as a `ConfigDecodingIssue`
+from `BuntingConfiguration.decode(artifact:)` and logged once per decode.
 
 ### Condition Evaluation
 
@@ -129,8 +173,14 @@ persists across reinstalls and is shared across the developer's apps when a
 
 On fetch failure or signature verification failure, `ConfigStore` falls back to the
 last cached config. The persisted JWS (`config_v1.json.sig`) is re-verified over the
-exact cached bytes on every load; a missing or invalid signature deletes both cache files
-and falls through to the bundled seed. If no cache exists, the bundled seed config (if
+exact cached bytes on every load; a missing or invalid signature, or a cache the decoder
+rejects, deletes both cache files and falls through to the bundled seed.
+
+A fetched artifact that verifies but is rejected by the decoder (for example a newer
+`schema_version`) never replaces the active config or the cache. `ConfigStore` reports
+`didCompleteFetch(success: false, error:)` with the `ConfigArtifactRejection` and persists
+the attempt's time, so the `min_interval_seconds` rate limit holds across relaunches
+instead of re-downloading the same artifact on every launch. If no cache exists, the bundled seed config (if
 present) is used. Flags return their code-provided default values if no config is
 available at all.
 
