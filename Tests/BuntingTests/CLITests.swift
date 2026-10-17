@@ -207,6 +207,69 @@ struct CLITests {
         }
     }
 
+    // MARK: - Decode path: the SDK's own decoder gates the seed
+
+    @Test
+    func signedArtifactTheSDKWouldReject_exitsWithDecodeErrorAndSavesNothing() throws {
+        // schema_version 2, correctly signed: authentic, but the SDK rejects it.
+        let server = try LocalFixtureServer(routes: [
+            "/config.json": LocalFixtureServer.Response(
+                statusCode: 200,
+                headers: ["x-bunting-signature": SignedConfigFixture.secondaryJWS],
+                body: Data(base64Encoded: SignedConfigFixture.secondaryConfigB64)!)
+        ])
+        defer { server.stop() }
+
+        try SubprocessTestSupport.withTemporaryDirectory { directory in
+            let plistURL = directory.appendingPathComponent("BuntingConfig.plist")
+            let outputURL = directory.appendingPathComponent("Output.json")
+            try writePlist(
+                endpointURL: "http://127.0.0.1:\(server.port)/config.json",
+                publicKeys: [(kid: "test-key-2", pem: SignedConfigFixture.secondaryPem)],
+                to: plistURL)
+
+            let result = try runCLI(arguments: [plistURL.path, outputURL.path])
+
+            #expect(result.exitCode == ExitCode.decodeError)
+            #expect(result.stdout.contains("✅ Signature verified"))
+            #expect(result.stdout.contains("would reject this artifact: unsupported schema_version 2"))
+            #expect(FileManager.default.fileExists(atPath: outputURL.path) == false)
+        }
+    }
+
+    @Test
+    func signedArtifactWithSkippedEntries_savesAndPrintsWarnings() throws {
+        let artifact = ArtifactJSON.make(
+            flags: """
+                { "ok": \(ArtifactJSON.flag(type: "bool", default: "true")),
+                  "future": \(ArtifactJSON.flag(type: "color", default: "\"red\"")) }
+                """)
+        let server = try LocalFixtureServer(routes: [
+            "/config.json": LocalFixtureServer.Response(
+                statusCode: 200,
+                headers: ["x-bunting-signature": try ConformanceSigner.sign(artifact)],
+                body: artifact)
+        ])
+        defer { server.stop() }
+
+        try SubprocessTestSupport.withTemporaryDirectory { directory in
+            let plistURL = directory.appendingPathComponent("BuntingConfig.plist")
+            let outputURL = directory.appendingPathComponent("Output.json")
+            try writePlist(
+                endpointURL: "http://127.0.0.1:\(server.port)/config.json",
+                publicKeys: [(kid: ConformanceSigner.kid, pem: try ConformanceSigner.publicKeyPEM())],
+                to: plistURL)
+
+            let result = try runCLI(arguments: [plistURL.path, outputURL.path])
+
+            #expect(result.exitCode == 0)
+            #expect(result.stdout.contains("1 entry this SDK will skip or never match"))
+            #expect(result.stdout.contains("⚠️  skipped_flag flags[\"future\"]: unknown flag type \"color\""))
+            #expect(result.stdout.contains("✨ Success!"))
+            #expect(try Data(contentsOf: outputURL) == artifact)
+        }
+    }
+
     // MARK: - Network error (no server listening)
 
     @Test

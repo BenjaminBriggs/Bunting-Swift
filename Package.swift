@@ -56,10 +56,11 @@ let package = Package(
             resources: [.copy("Conformance")]
         ),
 
-        // Command-line tool for fetching configuration
+        // Command-line tool for fetching configuration. Depends on Bunting so it
+        // validates the artifact with the SDK's own decoder before saving a seed.
         .executableTarget(
             name: "bunting-cli",
-            dependencies: ["BuntingVerify"],
+            dependencies: ["Bunting", "BuntingVerify"],
             path: "Sources/bunting-cli"
         ),
 
