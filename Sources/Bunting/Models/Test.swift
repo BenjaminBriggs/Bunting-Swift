@@ -15,6 +15,11 @@ import Foundation
 ///    group whose cumulative percentage is ≥ the user's bucket.
 /// 4. Looks up the group's name in ``Variant/values`` to get the flag value.
 ///
+/// If the preconditions fail, the bucket lands past the groups' total (groups summing
+/// to under 100 leave a remainder), the assigned group has no value in the variant, or
+/// the test has no groups, the variant does not match and evaluation continues with the
+/// next variant, then the environment default.
+///
 /// ## Example
 ///
 /// ```json
@@ -31,7 +36,7 @@ import Foundation
 ///
 /// - SeeAlso: ``Rollout`` for binary (enrolled/not-enrolled) percentage rollouts.
 /// - SeeAlso: ``TestGroup`` for group definitions.
-public struct Test: Codable, Sendable {
+public struct Test: Encodable, Sendable {
     /// The unique name for this test, referenced by ``Variant/test``
     public let name: String
 
@@ -57,8 +62,10 @@ public struct Test: Codable, Sendable {
 
     /// Named groups with their traffic percentage allocations
     ///
-    /// Percentages should sum to 100. Users whose bucket exceeds the sum of all
-    /// group percentages are not enrolled in the test (the variant is skipped).
+    /// Group names are unique and percentages are integers summing to at most 100
+    /// (the decoder drops a test that breaks either rule). Users whose bucket exceeds
+    /// the sum of all group percentages are not enrolled in the test (the variant is
+    /// skipped). A test with no groups never matches.
     public let groups: [TestGroup]?
 
     public init(
@@ -84,15 +91,22 @@ public struct Test: Codable, Sendable {
     /// - Returns: The name of the first group whose cumulative percentage is ≥ `bucket`,
     ///   or `nil` if the bucket is beyond all groups' coverage
     func assignGroup(bucket: Int) -> String? {
+        guard let index = assignGroupIndex(bucket: bucket), let groups else { return nil }
+        return groups[index].name
+    }
+
+    /// Returns the index within ``groups`` of the group for the given bucket, or `nil`
+    /// if the bucket falls outside all groups' cumulative percentage ranges
+    func assignGroupIndex(bucket: Int) -> Int? {
         guard let groups = groups, groups.isEmpty == false else {
             return nil
         }
 
         var cumulativePercentage = 0
-        for group in groups {
+        for (index, group) in groups.enumerated() {
             cumulativePercentage += group.percentage
             if bucket <= cumulativePercentage {
-                return group.name
+                return index
             }
         }
 
@@ -105,7 +119,7 @@ public struct Test: Codable, Sendable {
 /// Groups are evaluated in order. The first group whose cumulative percentage
 /// covers the user's bucket wins. Percentages should sum to 100 across all
 /// groups in a test; any remainder means that fraction of users is not enrolled.
-public struct TestGroup: Codable, Sendable {
+public struct TestGroup: Encodable, Sendable {
     /// The group name, matched against keys in ``Variant/values`` to retrieve the flag value
     public let name: String
 

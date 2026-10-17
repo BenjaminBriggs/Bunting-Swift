@@ -4,93 +4,72 @@ import Testing
 @testable import Bunting
 
 /// Direct coverage of `BuntingConfiguration`/`Flag`/`EnvironmentConfig`
-/// decoding: legacy key acceptance, optional-field defaults, and a full
+/// decoding: the single `default` key (C4), optional-field defaults, and a full
 /// artifact round-trip exercising every flag type plus a test and a rollout.
 @Suite("BuntingConfiguration Decoding")
 struct BuntingConfigurationDecodingTests {
 
-    // MARK: - Legacy / misspelled default-value keys (Flag.swift EnvironmentConfig)
+    // MARK: - Only `default` exists (C4)
 
-    @Test("Legacy 'defaultValue' key is accepted in place of 'default'")
-    func legacyDefaultValueKeyAccepted() throws {
-        let json = Data(
-            """
-            { "defaultValue": true, "variants": [] }
-            """.utf8)
+    @Test(
+        "Legacy and misspelled default keys are not defaults: the flag is skipped",
+        arguments: ["defaultValue", "defaultdefault"])
+    func legacyDefaultKeysSkipTheFlag(key: String) throws {
+        let result = try ArtifactJSON.decode(
+            flag: ArtifactJSON.flag(type: "bool", environment: "{ \"\(key)\": true, \"variants\": [] }"))
 
-        let config = try JSONDecoder().decode(EnvironmentConfig.self, from: json)
-        #expect(config.default == .boolean(true))
-        #expect(config.variants.isEmpty)
+        #expect(result.configuration.flags["f"] == nil)
+        #expect(result.issues.map(\.kind) == [.skippedFlag])
+        #expect(result.issues.first?.reason == "flags[\"f\"].development.default is not a valid bool")
     }
 
-    @Test("Misspelled 'defaultdefault' key is accepted")
-    func misspelledDefaultdefaultAccepted() throws {
-        let json = Data(
-            """
-            { "defaultdefault": "fallback", "variants": [] }
-            """.utf8)
+    @Test("Standard 'default' key is used even when a legacy key is also present")
+    func standardKeyIgnoresLegacyKeys() throws {
+        let result = try ArtifactJSON.decode(
+            flag: ArtifactJSON.flag(
+                type: "string",
+                environment: "{ \"default\": \"standard\", \"defaultValue\": \"legacy\", \"variants\": [] }"))
 
-        let config = try JSONDecoder().decode(EnvironmentConfig.self, from: json)
-        #expect(config.default == .string("fallback"))
+        #expect(result.configuration.flags["f"]?.production.default == .string("standard"))
+        #expect(result.isLossless)
     }
 
-    @Test("Standard 'default' key takes precedence over legacy keys when both present")
-    func standardKeyTakesPrecedenceOverLegacyKeys() throws {
-        let json = Data(
-            """
-            { "default": "standard", "defaultValue": "legacy", "variants": [] }
-            """.utf8)
+    @Test("The Example app's bundled seed decodes losslessly")
+    func exampleSeedDecodesLosslessly() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let seed = packageRoot.appendingPathComponent("Example/BuntingExample/BuntingConfig.json")
+        let result = try BuntingConfiguration.decode(artifact: Data(contentsOf: seed))
 
-        let config = try JSONDecoder().decode(EnvironmentConfig.self, from: json)
-        #expect(config.default == .string("standard"))
-    }
-
-    @Test("Missing default value under any accepted key throws")
-    func missingDefaultValueThrows() throws {
-        let json = Data(
-            """
-            { "variants": [] }
-            """.utf8)
-
-        #expect(throws: DecodingError.self) {
-            try JSONDecoder().decode(EnvironmentConfig.self, from: json)
-        }
+        #expect(result.isLossless, "\(result.issues)")
+        #expect(result.configuration.flags["store/use_new_paywall_design"]?.beta.default == .boolean(true))
     }
 
     // MARK: - Missing optional fields default correctly
 
-    @Test("EnvironmentConfig with missing variants defaults to an empty array")
+    @Test("EnvironmentConfig with missing or null variants decodes as an empty array")
     func missingVariantsDefaultsToEmptyArray() throws {
-        let json = Data(
-            """
-            { "default": 1 }
-            """.utf8)
+        let missing = try ArtifactJSON.decode(flag: ArtifactJSON.flag(type: "int", environment: "{ \"default\": 1 }"))
+        let null = try ArtifactJSON.decode(
+            flag: ArtifactJSON.flag(type: "int", environment: "{ \"default\": 1, \"variants\": null }"))
 
-        let config = try JSONDecoder().decode(EnvironmentConfig.self, from: json)
-        #expect(config.variants.isEmpty)
+        #expect(missing.configuration.flags["f"]?.production.variants.isEmpty == true)
+        #expect(null.configuration.flags["f"]?.production.variants.isEmpty == true)
+        #expect(missing.isLossless && null.isLossless)
     }
 
     @Test("Flag with missing description and deprecated fields defaults correctly")
     func flagMissingOptionalFieldsDefaultsCorrectly() throws {
-        let json = Data(
-            """
-            {
-                "type": "bool",
-                "development": { "default": false, "variants": [] },
-                "beta": { "default": false, "variants": [] },
-                "production": { "default": false, "variants": [] }
-            }
-            """.utf8)
-
-        let flag = try JSONDecoder().decode(Flag.self, from: json)
+        let flag = try #require(
+            try ArtifactJSON.decode(flag: ArtifactJSON.flag(type: "bool", default: "false"))
+                .configuration.flags["f"])
         #expect(flag.description == nil)
         #expect(flag.deprecated == false)
     }
 
     @Test("Flag with explicit deprecated: true decodes correctly")
     func flagExplicitDeprecatedTrueDecodes() throws {
-        let json = Data(
-            """
+        let json = """
             {
                 "type": "bool",
                 "deprecated": true,
@@ -98,9 +77,8 @@ struct BuntingConfigurationDecodingTests {
                 "beta": { "default": false, "variants": [] },
                 "production": { "default": false, "variants": [] }
             }
-            """.utf8)
-
-        let flag = try JSONDecoder().decode(Flag.self, from: json)
+            """
+        let flag = try #require(try ArtifactJSON.decode(flag: json).configuration.flags["f"])
         #expect(flag.deprecated == true)
     }
 
@@ -219,8 +197,10 @@ struct BuntingConfigurationDecodingTests {
             }
             """.utf8)
 
-        let config = try JSONDecoder().decode(BuntingConfiguration.self, from: json)
+        let result = try BuntingConfiguration.decode(artifact: json)
+        let config = result.configuration
 
+        #expect(result.isLossless, "\(result.issues)")
         #expect(config.schemaVersion == 1)
         #expect(config.configVersion == "2026-07-01.1")
         #expect(config.appIdentifier == "test-app")

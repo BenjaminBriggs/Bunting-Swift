@@ -16,10 +16,11 @@ import Foundation
 /// - **Conditional**: Returns value if all conditions match context/attributes
 /// - **Test**: Deterministically buckets users into groups for A/B testing
 /// - **Rollout**: Gradually rolls out to a percentage of users
+/// - **Unrecognized**: A placeholder for a variant this SDK could not understand; never matches
 ///
 /// If no variant matches, the environment's default value is returned.
-public struct Variant: Codable, Sendable {
-    /// The variant type (conditional, test, or rollout)
+public struct Variant: Encodable, Sendable {
+    /// The variant type (conditional, test, rollout, or unrecognized)
     public let type: VariantType
 
     /// Evaluation order (ascending; lower values evaluated first)
@@ -31,19 +32,20 @@ public struct Variant: Codable, Sendable {
     /// The flag value for this variant
     ///
     /// Used by:
-    /// - Conditional variants: Always returned if conditions match
-    /// - Test variants: Returned for simple tests without groups
+    /// - Conditional variants: Returned if conditions match
     /// - Rollout variants: Returned if user qualifies for rollout
     ///
-    /// Ignored for test variants that use `values` for group-based assignment.
+    /// `nil` for test variants (which use ``values``) and unrecognized placeholders.
     public let value: FlagValue?
 
     /// Group-specific values for test variants
     ///
     /// Maps group names to flag values. Used by test variants to return
     /// different values based on which test group the user is bucketed into.
+    /// A user bucketed into a group with no entry here (or into no group at all)
+    /// skips this variant, and evaluation continues with the next one.
     ///
-    /// Only used for test variants; `nil` for conditional and rollout variants.
+    /// Only used for test variants; `nil` for every other variant type.
     public let values: [String: FlagValue]?
 
     /// Conditions that must match for this variant to be selected
@@ -90,6 +92,17 @@ public struct Variant: Codable, Sendable {
         self.rollout = rollout
     }
 
+    /// A placeholder for a variant the decoder could not understand (an unknown
+    /// `type`, or a missing or mistyped value or reference).
+    ///
+    /// It never matches, but keeps its place in the variant order and counts as
+    /// one config-fingerprint path, so fingerprints stay aligned with the admin.
+    static func unrecognized(order: Int) -> Variant {
+        Variant(
+            type: .unrecognized, order: order, value: nil, values: nil,
+            conditions: nil, test: nil, rollout: nil)
+    }
+
     enum CodingKeys: String, CodingKey {
         case type
         case order
@@ -125,6 +138,11 @@ public enum VariantType: String, Codable, Sendable {
     /// Users are bucketed by percentage (0-100) based on salt and device ID.
     /// Gradual rollouts allow safe deployment: start at 1%, increase to 100%.
     case rollout
+
+    /// A variant this SDK could not understand: an unknown wire `type`, or a
+    /// malformed variant (missing or mistyped value, missing test or rollout
+    /// reference). It never matches and counts as one fingerprint path.
+    case unrecognized
 }
 
 /// A type-erased flag value that can hold any supported flag type
@@ -137,16 +155,16 @@ public enum VariantType: String, Codable, Sendable {
 /// - **date**: ISO8601 formatted dates
 /// - **json**: Structured data as UTF-8 encoded JSON strings
 ///
-/// Flag values are decoded from JSON configuration automatically. The SDK handles:
-/// - Type detection during decoding (integer vs double vs date)
-/// - ISO8601 date parsing
-/// - JSON object/array detection
+/// Flag values are decoded by the flag's declared ``FlagType``, never by their JSON
+/// shape: `2.0` in an `int` flag is the integer `2`, `"[Beta] Hi"` in a `string` flag
+/// stays a string, and a `json` flag's value is the JSON text string, verbatim.
+/// A value that doesn't match its flag's type is never coerced.
 ///
 /// When accessing flags via ``Bunting``, use the type-specific methods like
 /// ``Bunting/bool(_:default:)`` or ``Bunting/string(_:default:)`` rather than
 /// working with `FlagValue` directly. If the actual type doesn't match the
 /// requested type, the default value is returned.
-public enum FlagValue: Codable, Sendable {
+public enum FlagValue: Encodable, Sendable {
     /// Boolean true/false value
     case boolean(Bool)
 
@@ -159,51 +177,11 @@ public enum FlagValue: Codable, Sendable {
     /// Double floating-point value
     case double(Double)
 
-    /// Date ISO8601 formatted date/time value
+    /// Date value, published as an ISO-8601 UTC instant
     case date(Date)
 
-    /// JSON object or array value (UTF-8 encoded string)
+    /// JSON text, verbatim (UTF-8 encoded string)
     case json(String)
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-
-        // Try decoding as different types
-        if let boolValue = try? container.decode(Bool.self) {
-            self = .boolean(boolValue)
-        } else if let intValue = try? container.decode(Int.self) {
-            self = .integer(intValue)
-        } else if let doubleValue = try? container.decode(Double.self) {
-            self = .double(doubleValue)
-        } else if let stringValue = try? container.decode(String.self) {
-            // Try to parse as ISO8601 date: fractional seconds first (the
-            // admin's timestamp format), then without, matching the
-            // dual-formatter precedent in BuntingConfiguration's published_at.
-            let fractionalFormatter = ISO8601DateFormatter()
-            fractionalFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime]
-            if let dateValue = fractionalFormatter.date(from: stringValue) ?? formatter.date(from: stringValue) {
-                self = .date(dateValue)
-            } else {
-                // Check if it's JSON (starts with { or [)
-                let trimmed = stringValue.trimmingCharacters(in: .whitespaces)
-                if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
-                    self = .json(stringValue)
-                } else {
-                    self = .string(stringValue)
-                }
-            }
-        } else {
-            throw DecodingError.typeMismatch(
-                FlagValue.self,
-                DecodingError.Context(
-                    codingPath: decoder.codingPath,
-                    debugDescription: "Cannot decode flag value"
-                )
-            )
-        }
-    }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()

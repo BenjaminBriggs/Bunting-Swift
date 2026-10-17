@@ -1,5 +1,4 @@
 import Foundation
-import OSLog
 
 /// A feature flag with environment-specific configurations
 ///
@@ -17,7 +16,7 @@ import OSLog
 /// let showFeature = Bunting.shared.bool("feature/new_design", default: false)
 /// let tier = Bunting.shared.string("pricing/tier", default: "free")
 /// ```
-public struct Flag: Decodable, Sendable {
+public struct Flag: Sendable {
     /// The flag's value type (boolean, string, integer, double, date, or json)
     public let type: FlagType
 
@@ -57,23 +56,6 @@ public struct Flag: Decodable, Sendable {
         self.deprecated = deprecated
     }
 
-    enum CodingKeys: String, CodingKey {
-        case type, description, development, beta, production, deprecated
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        // `deprecated` is optional in the artifact; older configs omit it (→ false).
-        self.init(
-            type: try container.decode(FlagType.self, forKey: .type),
-            description: try container.decodeIfPresent(String.self, forKey: .description),
-            development: try container.decode(EnvironmentConfig.self, forKey: .development),
-            beta: try container.decode(EnvironmentConfig.self, forKey: .beta),
-            production: try container.decode(EnvironmentConfig.self, forKey: .production),
-            deprecated: (try? container.decodeIfPresent(Bool.self, forKey: .deprecated)) ?? false
-        )
-    }
-
     /// Get the configuration for a specific environment
     ///
     /// - Parameter environment: The environment to get configuration for
@@ -93,18 +75,24 @@ public struct Flag: Decodable, Sendable {
 /// Environment-specific flag configuration
 ///
 /// Contains the variants to evaluate and the default value for a flag in a specific environment.
-/// Variants are evaluated in order (first match wins):
-/// 1. **Conditional variants**: Evaluated against context and custom attributes
-/// 2. **Test variants**: Deterministically bucket users; return group value if matched
-/// 3. **Rollout variants**: Bucket users and check rollout percentage
-/// 4. **Fallback**: Return the `default` value if no variant matches
+/// Variants are evaluated in ascending `order` (first match wins):
+/// - **Conditional variants**: Match when all conditions pass
+/// - **Test variants**: Match when the test's preconditions pass, the user buckets into a
+///   group, and that group has a value in ``Variant/values``
+/// - **Rollout variants**: Match when preconditions pass and the user's bucket is within
+///   the rollout percentage
+/// - **Unrecognized variants**: Never match
+/// - **Fallback**: Return the `default` value if no variant matches
+///
+/// Values always have the flag's declared type: a `default` that doesn't match it makes
+/// the decoder skip the whole flag.
 ///
 /// The `default` value is returned when:
 /// - No variants are defined
 /// - No variant conditions match
 /// - Configuration is not loaded yet
 /// - The flag key doesn't exist
-public struct EnvironmentConfig: Decodable, Sendable {
+public struct EnvironmentConfig: Sendable {
     /// The default value to return if no variants match
     ///
     /// Used as a fallback when:
@@ -123,50 +111,5 @@ public struct EnvironmentConfig: Decodable, Sendable {
     public init(default: FlagValue, variants: [Variant]) {
         self.default = `default`
         self.variants = variants
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case `default`
-        case defaultValue = "defaultValue"
-        case defaultdefault = "defaultdefault"
-        case variants
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-
-        // Decode variants (default to empty array if missing)
-        let variants = (try? container.decode([Variant].self, forKey: .variants)) ?? []
-
-        // Try standard key first
-        if let value = try? container.decode(FlagValue.self, forKey: .default) {
-            self.init(default: value, variants: variants)
-            return
-        }
-
-        // Fallback: accept "defaultValue" (legacy seed shape)
-        if let value = try? container.decode(FlagValue.self, forKey: .defaultValue) {
-            BuntingLog.config.notice(
-                "Using legacy 'defaultValue' key for environment config (path: \(decoder.codingPath.map { $0.stringValue }.joined(separator: ".")), privacy: .public)"
-            )
-            self.init(default: value, variants: variants)
-            return
-        }
-
-        // Fallback: accept misspelled "defaultdefault" if present
-        if let value = try? container.decode(FlagValue.self, forKey: .defaultdefault) {
-            BuntingLog.config.error(
-                "Non-standard key 'defaultdefault' found; accepting as default (path: \(decoder.codingPath.map { $0.stringValue }.joined(separator: ".")), privacy: .public)"
-            )
-            self.init(default: value, variants: variants)
-            return
-        }
-
-        // If all keys missing, throw a descriptive error
-        let ctx = DecodingError.Context(
-            codingPath: decoder.codingPath,
-            debugDescription: "Missing required 'default' value in environment config"
-        )
-        throw DecodingError.valueNotFound(FlagValue.self, ctx)
     }
 }

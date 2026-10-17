@@ -29,7 +29,7 @@ import Foundation
 /// This enrolls ~20% of users. Raise `percentage` in the admin UI to expand the rollout.
 ///
 /// - SeeAlso: ``Test`` for multi-group A/B tests.
-public struct Rollout: Codable, Sendable {
+public struct Rollout: Encodable, Sendable {
     /// The unique name for this rollout, referenced by ``Variant/rollout``
     public let name: String
 
@@ -52,7 +52,9 @@ public struct Rollout: Codable, Sendable {
     /// limit rollouts to a specific platform, OS version range, or region.
     public let conditions: [Condition]
 
-    /// The percentage of users to enroll (1–100)
+    /// The percentage of users to enroll, an integer from 0 to 100
+    ///
+    /// The decoder drops a rollout whose percentage is anything else.
     ///
     /// Users whose bucket (1–100) is ≤ this value receive the rollout value.
     /// Set to 100 to complete the rollout for all users; set to 0 to disable.

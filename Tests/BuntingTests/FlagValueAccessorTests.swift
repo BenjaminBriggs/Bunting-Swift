@@ -44,9 +44,12 @@ struct FlagValueAccessorTests {
         #expect(jsonValue.jsonData == Data("{\"a\":1}".utf8))
     }
 
-    @Test("doubleValue coerces a whole-number .integer, matching the accessor's documented behavior")
-    func doubleValueCoercesInteger() throws {
-        #expect(FlagValue.integer(2).doubleValue == 2.0)
+    @Test("doubleValue is nil for a non-double case, including an integer")
+    func doubleValueNilForWrongType() throws {
+        // Double flags always decode as `.double` (C2), so an `.integer` is an int
+        // flag read through the wrong accessor and must fall back to the default.
+        #expect(FlagValue.integer(2).doubleValue == nil)
+        #expect(FlagValue.double(2).doubleValue == 2.0)
         #expect(FlagValue.double(2.5).doubleValue == 2.5)
         #expect(FlagValue.string("2.5").doubleValue == nil)
     }

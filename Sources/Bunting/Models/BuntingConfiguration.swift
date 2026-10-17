@@ -9,6 +9,8 @@ import Foundation
 /// - **rollouts**: Gradual rollout definitions for percentage-based deployment
 ///
 /// The configuration is:
+/// - Decoded by the v1 wire contract (see ``decode(artifact:)``): one bad entry is
+///   skipped or kept as a never-matching placeholder instead of rejecting the artifact
 /// - Loaded asynchronously from the CDN on app startup
 /// - Verified with cryptographic signatures using embedded public keys
 /// - Cached locally with ETag-based validation
@@ -73,58 +75,19 @@ public struct BuntingConfiguration: Decodable, Sendable {
         self.tests = tests
         self.rollouts = rollouts
     }
-
-    enum CodingKeys: String, CodingKey {
-        case schemaVersion = "schema_version"
-        case configVersion = "config_version"
-        case publishedAt = "published_at"
-        case appIdentifier = "app_identifier"
-        case flags
-        case tests
-        case rollouts
-    }
 }
 
 // The custom Decodable init lives in an extension to keep it out of the way of
 // the public memberwise initializer above (which supersedes the synthesized one).
 extension BuntingConfiguration {
+    /// Decodes a `config.json` artifact by the v1 wire contract.
+    ///
+    /// Equivalent to ``decode(artifact:)`` without the issue list: one bad entry
+    /// never rejects the artifact, and each skipped or unrecognized entry is logged.
+    ///
+    /// - Throws: ``ConfigArtifactRejection`` when the artifact header is rejected,
+    ///   or a `DecodingError` from the `JSONDecoder` when the bytes aren't valid JSON.
     public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-
-        schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
-        guard schemaVersion == 1 else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .schemaVersion,
-                in: container,
-                debugDescription: "Unsupported schema_version \(schemaVersion); this SDK only understands 1"
-            )
-        }
-        configVersion = try container.decode(String.self, forKey: .configVersion)
-        appIdentifier = try container.decode(String.self, forKey: .appIdentifier)
-
-        // Decode publishedAt as ISO8601
-        let publishedAtString = try container.decode(String.self, forKey: .publishedAt)
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-
-        if let date = formatter.date(from: publishedAtString) {
-            publishedAt = date
-        } else {
-            // Fallback without fractional seconds
-            formatter.formatOptions = [.withInternetDateTime]
-            if let date = formatter.date(from: publishedAtString) {
-                publishedAt = date
-            } else {
-                throw DecodingError.dataCorruptedError(
-                    forKey: .publishedAt,
-                    in: container,
-                    debugDescription: "Invalid ISO8601 date format"
-                )
-            }
-        }
-
-        flags = try container.decode([String: Flag].self, forKey: .flags)
-        tests = try container.decode([String: Test].self, forKey: .tests)
-        rollouts = try container.decode([String: Rollout].self, forKey: .rollouts)
+        self = try ArtifactDecoder.decode(WireValue(from: decoder)).configuration
     }
 }
