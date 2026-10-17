@@ -90,9 +90,9 @@ enum SeedFlagType: String, CaseIterable {
         switch self {
         case .bool: return "a JSON boolean"
         case .string: return "a JSON string"
-        case .int: return "a JSON integer"
-        case .double: return "a JSON number"
-        case .date: return "an ISO-8601 date-time string"
+        case .int: return "a JSON number with no fractional part, between -9007199254740991 and 9007199254740991"
+        case .double: return "a finite JSON number"
+        case .date: return "an ISO-8601 UTC date-time string such as 2026-01-01T00:00:00Z"
         case .json: return "a JSON-encoded string"
         }
     }
@@ -154,17 +154,26 @@ extension SeedFlag {
                 defaultValue: value))
     }
 
-    /// Interprets `raw` strictly by `type`, never by shape: bool is a JSON bool,
-    /// int a JSON integer, double any JSON number, string/json a JSON string, and
-    /// date an ISO-8601 string with or without fractional seconds.
+    /// Interprets `raw` strictly by `type`, never by shape, using the same rules
+    /// as the admin's reference decoder (`isValidWireValue` in
+    /// bunting-admin/src/lib/artifact-decoder.ts):
+    /// - bool: a JSON boolean
+    /// - int: a JSON number with no fractional part (`2.0` and `1e3` count) in
+    ///   the safe-integer range, so every SDK and the admin agree on its value
+    /// - double: any finite JSON number
+    /// - string, json: a JSON string, kept verbatim
+    /// - date: an ISO-8601 UTC instant (see ``parseISOInstant(_:)``)
     static func coerce(_ raw: RawJSONValue, to type: SeedFlagType) -> TypedDefault? {
         switch type {
         case .bool:
             return raw.bool.map(TypedDefault.bool)
         case .int:
-            guard raw.bool == nil else { return nil }
-            return raw.int.map(TypedDefault.int)
+            guard raw.bool == nil, let value = raw.int, safeIntegerRange.contains(value) else {
+                return nil
+            }
+            return .int(value)
         case .double:
+            // JSONDecoder rejects numbers that overflow Double, so this is finite.
             guard raw.bool == nil else { return nil }
             return raw.double.map(TypedDefault.double)
         case .string:
@@ -172,18 +181,23 @@ extension SeedFlag {
         case .json:
             return raw.string.map(TypedDefault.json)
         case .date:
-            return raw.string.flatMap(parseISO8601).map(TypedDefault.date)
+            return raw.string.flatMap(parseISOInstant).map(TypedDefault.date)
         }
     }
 
-    /// Same two-step parse the runtime uses: fractional seconds first, then without.
-    static func parseISO8601(_ string: String) -> Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: string) { return date }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: string)
+    /// JavaScript's `Number.MIN_SAFE_INTEGER...Number.MAX_SAFE_INTEGER`.
+    static let safeIntegerRange = -9_007_199_254_740_991...9_007_199_254_740_991
+
+    /// Parses `YYYY-MM-DDTHH:MM:SSZ` with optional fractional seconds. UTC offsets
+    /// other than `Z` and date-only strings are not valid wire dates.
+    static func parseISOInstant(_ string: String) -> Date? {
+        let pattern = /[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z/
+        guard let match = string.wholeMatch(of: pattern) else { return nil }
+        let formatter = ISO8601DateFormatter()
+        if match.output.1 != nil {
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        }
+        return formatter.date(from: string)
     }
 }
 

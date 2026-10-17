@@ -478,8 +478,14 @@ struct CodegenTests {
             "double_from_bool": Self.flag("double", "true"),
             "string_from_number": Self.flag("string", "5"),
             "json_from_object": Self.flag("json", "{\"a\": 1}"),
+            "int_above_safe_range": Self.flag("int", "9007199254740992"),
+            "int_min": Self.flag("int", "-9223372036854775808"),
+            "json_from_array": Self.flag("json", "[1, 2]"),
             "date_not_iso": Self.flag("date", "\"next tuesday\""),
             "date_without_time": Self.flag("date", "\"2026-01-01\""),
+            "date_with_offset": Self.flag("date", "\"2026-01-01T02:00:00+02:00\""),
+            "date_without_zone": Self.flag("date", "\"2026-01-01T00:00:00\""),
+            "date_out_of_range": Self.flag("date", "\"2026-13-01T00:00:00Z\""),
             "null_default": Self.flag("bool", "null"),
             "not_an_object": "5",
             "no_development": "{\"type\": \"bool\"}",
@@ -490,8 +496,10 @@ struct CodegenTests {
 
         let skipped = [
             "legacy_bool", "int_from_string", "int_from_fraction", "bool_from_number",
-            "double_from_bool", "string_from_number", "json_from_object", "date_not_iso",
-            "date_without_time", "null_default", "not_an_object", "no_development",
+            "double_from_bool", "string_from_number", "json_from_object", "int_above_safe_range",
+            "int_min", "json_from_array", "date_not_iso", "date_without_time", "date_with_offset",
+            "date_without_zone", "date_out_of_range", "null_default", "not_an_object",
+            "no_development",
         ]
         for key in skipped {
             #expect(
@@ -528,12 +536,15 @@ struct CodegenTests {
 
     // MARK: - C2: typed coercion
 
-    /// Defaults are interpreted by the declared type, never by shape.
+    /// Defaults are interpreted by the declared type, never by shape, following
+    /// the admin's reference decoder (`isValidWireValue`).
     @Test
     func defaultsAreCoercedByDeclaredType() throws {
         let seed = Self.seed([
             "t/int_value": Self.flag("int", "-42"),
-            "t/int_min": Self.flag("int", "-9223372036854775808"),
+            "t/int_whole_double": Self.flag("int", "2.0"),
+            "t/int_exponent": Self.flag("int", "1e3"),
+            "t/int_max_safe": Self.flag("int", "9007199254740991"),
             "t/double_whole": Self.flag("double", "3"),
             "t/double_fraction": Self.flag("double", "0.1"),
             "t/double_tiny": Self.flag("double", "1e-7"),
@@ -542,14 +553,17 @@ struct CodegenTests {
             "t/json_verbatim": Self.flag("json", "\"[1, 2]\""),
             "t/date_plain": Self.flag("date", "\"2026-01-01T00:00:00Z\""),
             "t/date_fractional": Self.flag("date", "\"2026-01-01T00:00:00.250Z\""),
-            "t/date_offset": Self.flag("date", "\"2026-01-01T02:00:00+02:00\""),
+            "t/date_one_digit_fraction": Self.flag("date", "\"2026-01-01T00:00:00.5Z\""),
+            "t/date_nine_digit_fraction": Self.flag("date", "\"2026-01-01T00:00:00.123456789Z\""),
         ])
         let output = try generate(seedJSON: seed)
         #expect(output.result.exitCode == 0)
         let source = output.accessorSection
 
         #expect(source.contains("_bunting.int(\"t/int_value\", default: -42)"))
-        #expect(source.contains("_bunting.int(\"t/int_min\", default: -9223372036854775808)"))
+        #expect(source.contains("_bunting.int(\"t/int_whole_double\", default: 2)"))
+        #expect(source.contains("_bunting.int(\"t/int_exponent\", default: 1000)"))
+        #expect(source.contains("_bunting.int(\"t/int_max_safe\", default: 9007199254740991)"))
         #expect(source.contains("_bunting.double(\"t/double_whole\", default: 3.0)"))
         #expect(source.contains("_bunting.double(\"t/double_fraction\", default: 0.1)"))
         #expect(source.contains("_bunting.double(\"t/double_tiny\", default: 1e-07)"))
@@ -566,7 +580,13 @@ struct CodegenTests {
             ))
         #expect(
             source.contains(
-                "_bunting.date(\"t/date_offset\", default: Date(timeIntervalSince1970: 1767225600.0))"))
+                "_bunting.date(\"t/date_one_digit_fraction\", default: Date(timeIntervalSince1970: 1767225600.5))"
+            ))
+        // Millisecond precision, like the reference decoder's Date.parse.
+        #expect(
+            source.contains(
+                "_bunting.date(\"t/date_nine_digit_fraction\", default: Date(timeIntervalSince1970: 1767225600.123))"
+            ))
     }
 
     // MARK: - Fallback mode
