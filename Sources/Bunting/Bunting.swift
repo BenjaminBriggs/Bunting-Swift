@@ -49,10 +49,10 @@ public typealias JSONData = Data
 ///
 /// ## Performance
 ///
-/// Flag access is optimized for speed:
-/// - **Hot cache hits**: <2µs for repeated accesses with same conditions
+/// Repeated reads skip evaluation:
+/// - **Memoization**: Results cached per flag key, environment, context hash, override
+///   state, and config version (not per call-site default)
 /// - **Cache invalidation**: Automatic on configuration, environment, or override changes
-/// - **Memoization**: Results cached per flag key, environment, context hash, and config version
 ///
 /// ## Thread Safety
 ///
@@ -566,11 +566,15 @@ public final class Bunting {
 
     /// Evaluates a JSON flag
     ///
-    /// Returns UTF-8 encoded JSON data if the flag is configured, otherwise `nil`.
+    /// Returns the flag's UTF-8 encoded JSON. When the flag is missing from the
+    /// configuration, or no configuration has loaded, it returns the bytes of `{}`
+    /// rather than `nil`. It returns `nil` when the key names a flag of another type, or
+    /// when another accessor already read the same missing key (its default is cached).
     /// Results are cached for repeated accesses with the same conditions.
     ///
     /// - Parameter key: The flag key to evaluate
-    /// - Returns: UTF-8 encoded JSON data, or `nil` if not configured
+    /// - Returns: UTF-8 encoded JSON data; `{}` if the flag is missing, `nil` if it has another type
+    ///   or another accessor already read the missing key
     ///
     /// ## Example
     /// ```swift

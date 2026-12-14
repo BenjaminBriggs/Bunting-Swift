@@ -13,7 +13,7 @@ import Foundation
 /// - Configuration fetch lifecycle (start, completion, errors)
 /// - Signature verification results
 /// - Cached configuration loading
-/// - Fallback to default values
+/// - Fallback to default values (declared, but not currently called by the Swift SDK)
 /// - Override changes
 ///
 /// Usage:
@@ -34,8 +34,10 @@ import Foundation
 ///     // ... implement other methods
 /// }
 ///
-/// // Set the delegate
-/// Bunting.shared.eventsDelegate = MyBuntingObserver()
+/// // Set the delegate. `eventsDelegate` is weak, so keep a strong reference
+/// // to the observer for as long as you want events.
+/// let observer = MyBuntingObserver()
+/// Bunting.shared.eventsDelegate = observer
 /// ```
 ///
 /// Note: All delegate methods are called on the main actor.
@@ -65,7 +67,8 @@ public protocol BuntingEventsDelegate: AnyObject, Sendable {
 
     /// Called when a flag evaluation falls back to the default value
     ///
-    /// This occurs when:
+    /// The Swift SDK doesn't currently call this method, so implementing it has no
+    /// effect. It is meant to be called when:
     /// - No configuration is loaded
     /// - The flag doesn't exist in the configuration
     /// - No variant matches the evaluation context

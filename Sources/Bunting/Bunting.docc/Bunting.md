@@ -1,26 +1,18 @@
 # ``Bunting``
 
-A self-hosted, offline-first feature flag system for Apple platforms with strong typing and cryptographic security.
+A self-hosted, offline-first feature flag SDK for Apple platforms with typed accessors and signed configuration.
 
 ## Overview
 
-Bunting is a feature flag SDK designed for Apple platforms (iOS, macOS, watchOS, tvOS) that prioritizes security, performance, and developer experience. Unlike cloud-based solutions, Bunting is:
+Bunting evaluates feature flags locally on iOS, macOS, watchOS, tvOS and visionOS. It downloads a signed `config.json` from your CDN, verifies the signature on the device with public keys bundled in your app, and serves flag values synchronously. Without a network connection it falls back to its last verified cache and then to the seed config bundled with the app.
 
-- **Self-hosted**: You control your feature flag infrastructure
-- **Offline-first**: Flags work without network connectivity
-- **Cryptographically secure**: All configs are signed with JWS signatures
-- **Strongly typed**: Codegen plugin generates type-safe flag accessors
-- **High-performance**: Sub-microsecond cache hits for flag evaluation
+- **Self-hosted**: you run the admin that authors, signs and publishes flags.
+- **Offline-first**: flags resolve without a network connection.
+- **Signed**: every downloaded or cached config is verified (JWS, RS256) before it is used. The bundled seed is verified when `fetch-config` downloads it.
+- **Typed**: the `BuntingCodegenPlugin` build plugin generates accessors from your seed config.
+- **Observable**: ``Bunting/Bunting`` is `@Observable`, so SwiftUI views update when the config refreshes.
 
-### Key Features
-
-- **Synchronous API** - No async/await needed for flag access
-- **Signature Verification** - Offline verification of flag configs using embedded public keys
-- **A/B Testing** - Deterministic user bucketing for experiments
-- **Gradual Rollouts** - Percentage-based feature deployment
-- **Debug Tools** - Built-in SwiftUI views for testing and debugging
-- **Memoization** - Automatic caching of evaluation results
-- **Observable** - SwiftUI integration with @Observable support
+This catalog is the API reference. Guides for installation, codegen, overrides, the debug UI, identity and caching are on the [Bunting documentation site](https://benjaminbriggs.github.io/Bunting-Documentation/latest/developers/). Flags, variants, A/B tests and rollouts are explained in [Concepts](https://benjaminbriggs.github.io/Bunting-Documentation/latest/concepts/).
 
 ## Topics
 
@@ -39,6 +31,7 @@ Bunting is a feature flag SDK designed for Apple platforms (iOS, macOS, watchOS,
 - ``Bunting/double(_:default:)``
 - ``Bunting/date(_:default:)``
 - ``Bunting/jsonData(_:)``
+- ``BuntingFlag``
 
 ### Configuration & Setup
 
@@ -53,15 +46,24 @@ Bunting is a feature flag SDK designed for Apple platforms (iOS, macOS, watchOS,
 - ``Bunting/clearOverride(_:)``
 - ``Bunting/clearAllOverrides()``
 - ``Bunting/getAllOverrides()``
+- ``Bunting/preview(configuration:environment:context:overrides:localID:customAttributes:)``
 - ``BuntingDebugView``
 - ``BuntingInfoView``
 
-### Understanding Variants
+### Status
 
-- <doc:UnderstandingVariants>
+- ``Bunting/userFingerprint``
+- ``Bunting/configSource``
+- ``Bunting/signatureVerified``
+- ``ConfigSource``
+
+### Variants
+
 - ``Variant``
 - ``VariantType``
 - ``Condition``
+- ``Test``
+- ``Rollout``
 
 ### Configuration Models
 
@@ -77,13 +79,6 @@ Bunting is a feature flag SDK designed for Apple platforms (iOS, macOS, watchOS,
 - ``BuntingConfiguration/DecodeResult``
 - ``ConfigDecodingIssue``
 - ``ConfigArtifactRejection``
-
-### Advanced Features
-
-- <doc:ABTesting>
-- <doc:GradualRollouts>
-- ``Test``
-- ``Rollout``
 
 ### Events & Observability
 
