@@ -1,10 +1,10 @@
 # Bunting Swift SDK — AI Assistant Guide
 
-Bunting is a self-hosted feature flag system for Apple platforms. This SDK fetches a
+Bunting is a self-hosted feature flag system for Apple and Android apps; this is the Apple SDK. This SDK fetches a
 signed JSON config artifact from a CDN, verifies it offline using RS256, caches it on
 disk, and evaluates all flags locally with no server round-trips at read time.
 
-**See [README.md](README.md) for full usage, API reference, and integration guide.**
+**See [README.md](README.md) for the overview, and https://benjaminbriggs.github.io/Bunting-Documentation/latest/developers/swift/installation/ for usage.**
 
 ## Source tree
 
@@ -14,7 +14,7 @@ Sources/
     Models/             # Config, Flag, Variant, Condition data types
     Evaluation/         # FlagEvaluator (stateless), ConditionEvaluator, MemoizationCache
     Storage/            # ConfigStore (actor), OverridesStore (actor)
-    Identity/           # BuntingIdentity (actor) — iCloud Keychain-backed UUID
+    Identity/           # BuntingIdentity (actor): device-only Keychain UUID, not synchronizable
     SwiftUI/            # BuntingInfoView, BuntingDebugView, EnvironmentValues
     Generated/          # Base types (BuntingPaths, FlagDescriptor) the codegen plugin extends
     Support/            # Logging
@@ -23,7 +23,7 @@ Sources/
   bunting-codegen/      # Executable: generates typed Swift accessors from config JSON
 
 Plugins/
-  FetchConfigPlugin/    # Command plugin — wraps bunting-cli; run via `swift package plugin fetch-config`
+  FetchConfigPlugin/    # Command plugin — wraps bunting-cli; run via `swift package --allow-writing-to-package-directory --allow-network-connections all fetch-config`
   BuntingCodegenPlugin/ # Build tool plugin — wraps bunting-codegen; runs automatically at build time
 
 Tests/
@@ -34,9 +34,9 @@ Tests/
                         # Conformance/ — vendored cross-language test vectors (bucketing,
                         # evaluation, fingerprint, signature, bootstrap, decoding) generated
                         # by the admin; ConformanceRunnerTests.swift is the v1 wire contract
-                        # completion gate and pins the bundle version. Sync via `rm -rf
-                        # Tests/BuntingTests/Conformance && cp -R ../bunting-admin/conformance
-                        # Tests/BuntingTests/Conformance`, then bump `bundleVersion`.
+                        # completion gate and pins the bundle version. Sync from the admin's committed
+                        # bundle as CONTRIBUTING.md "Conformance bundle" shows, then bump
+                        # `bundleVersion`.
                         # CLITests.swift exercises the built `bunting-cli` binary against a
                         # BSD-socket LocalFixtureServer on 127.0.0.1 (CI-safe on GitHub
                         # Actions runners; see .github/workflows/swift.yml).
@@ -48,8 +48,6 @@ Example/
 
 docs/
   architecture.md       # Concurrency model, evaluation engine, caching, memoization
-  plugins.md            # FetchConfigPlugin + BuntingCodegenPlugin reference
-  quick-reference.md    # Cheat sheet of common SDK operations
 ```
 
 ## Dev commands
@@ -57,17 +55,21 @@ docs/
 ```bash
 swift build                                   # Build all targets
 swift test                                    # Run unit tests
-swift package plugin fetch-config            # Download config.json from BuntingConfig.plist endpoint
+swift package --allow-writing-to-package-directory --allow-network-connections all fetch-config  # Download and verify the seed config
 swift package generate-documentation --target Bunting  # Build DocC
 ```
 
-## Canonical facts
+## Documentation
 
-The single source of truth for platforms, environments, flag types, signing, the bootstrap plist, and the fallback chain is the human documentation — do not restate or duplicate it here (that is how docs drift):
+Product documentation lives on the docs site, not in this repository: https://benjaminbriggs.github.io/Bunting-Documentation/latest/ (source: https://github.com/BenjaminBriggs/Bunting-Documentation, usually checked out at `../bunting-documentation`). It is the single source of truth for platforms, environments, flag types, signing, the bootstrap plist, the fallback chain, the wire contract, and every SDK guide (installation, reading flags, codegen and plugins, debugging, advanced use). Don't restate those facts here, in READMEs or in code comments; link to the page with an absolute `/latest/` URL instead. Never link out of this repository with a relative path (`../docs/...`).
 
-- `README.md` — full usage and API reference
-- `docs/` (this repo) — `architecture.md`, `plugins.md`, `quick-reference.md`
-- `../docs/` (Bunting root) — cross-cutting system docs (see `../docs/README.md`)
+This repository keeps only this file, `README.md` (front door), `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, `docs/architecture.md` (internals for contributors), the Example READMEs, and the DocC API reference in `Sources/Bunting/Bunting.docc`.
+
+When a change is user-facing (anything someone using or running Bunting could notice), update the docs in the same piece of work:
+
+1. Find the page to update in https://benjaminbriggs.github.io/Bunting-Documentation/latest/contributing/writing-docs/#which-page-to-update.
+2. Open a pull request in Bunting-Documentation and link it in this pull request's **Docs** section; link this pull request from the docs one. If nobody could notice the change, tick **No docs needed** and say why.
+3. The **Docs gate** check enforces this and fact-checks the docs against this repository (the package URL and version in install snippets, minimum platforms, the conformance bundle version, and every link to the site). Run the same check locally: `python3 ../bunting-documentation/scripts/check_facts.py --docs ../bunting-documentation --swift . --scope swift`.
 
 ## Key conventions
 
@@ -81,20 +83,15 @@ The single source of truth for platforms, environments, flag types, signing, the
 (`ConfigStore`, `OverridesStore`, `BuntingIdentity`) are Swift actors. Flag reads operate
 from `@MainActor` in-memory snapshots primed at startup — there is no actor hop at read time.
 
-**Codegen fails the build only on name collisions**: if `BuntingConfig.json` is missing or
-invalid, `BuntingCodegenPlugin` emits a fallback file that extends the library's `BuntingPaths`
-(it never redeclares library types). Flags with an unknown `type` or a development `default`
-that doesn't match the declared type are skipped with a warning. Two flags (or a flag and a
-public `Bunting` property) mapping to the same Swift identifier is a hard error naming both
-keys. String-based access always works; typed accessor paths (e.g., `\.store.myFlag`) compile
-only once the seed JSON is present. Generated namespace structs are `@MainActor`, and
-`CodegenCompileTests` compiles the output with and without MainActor default isolation.
+**Codegen behavior is documented** in [Typed Accessors & Plugins](https://benjaminbriggs.github.io/Bunting-Documentation/latest/developers/swift/codegen/#buntingcodegenplugin): which flags
+get accessors, the fallback when the seed is missing, and the one build failure (name
+collisions). Keep the code and that page in step. Implementation notes: the fallback file
+extends the library's `BuntingPaths` (it never redeclares library types); generated
+namespace structs are `@MainActor`, and `CodegenCompileTests` compiles the output with and
+without MainActor default isolation.
 
 **No force-unwraps in production paths** — use guarded unwraps or provide defaults.
 
-**Evaluation order**: override → first matching variant (ascending `order`) → environment default.
-Conditions within a variant are ANDed; use separate variants with lower `order` to express OR.
-
-**Bucketing**: `SHA-256("\(salt):\(localID)")` → first 8 bytes big-endian UInt64 → `(value % 100) + 1` → bucket 1–100.
+**Evaluation and bucketing are the wire contract**, defined in [Config Artifact](https://benjaminbriggs.github.io/Bunting-Documentation/latest/reference/config-artifact/) and pinned by the conformance bundle. Don't change them except through [Changing the Wire Contract](https://benjaminbriggs.github.io/Bunting-Documentation/latest/contributing/changing-the-contract/).
 
 **watchOS**: no foreground notification observer — call `refresh()` manually if needed.

@@ -70,7 +70,7 @@ extension BuntingCodegenPlugin {
             // Config not found - generate a fallback file
             print("ℹ️  Bunting: BuntingConfig.json not found - generating fallback accessors")
             print(
-                "   Run 'swift package plugin fetch-config' to enable strongly-typed flag accessors"
+                "   Run 'swift package --allow-writing-to-package-directory --allow-network-connections all fetch-config' to enable strongly-typed flag accessors"
             )
         }
 
@@ -155,7 +155,7 @@ enum PluginError: LocalizedError {
                     4. Rebuild your project
 
                   Command Line:
-                    1. Run: swift package plugin fetch-config
+                    1. Run: swift package --allow-writing-to-package-directory --allow-network-connections all fetch-config
                     2. This downloads BuntingConfig.json to your project root
                     3. Build normally: xcodebuild or swift build
 
@@ -174,7 +174,7 @@ enum PluginError: LocalizedError {
                 ℹ️  Note: The seed config is only used for generating code at compile time.
                     Your app will still fetch the latest config from your backend at runtime.
 
-                Need help? Check: https://github.com/BenjaminBriggs/Bunting-Swift/blob/main/docs/plugins.md
+                Need help? Check: https://benjaminbriggs.github.io/Bunting-Documentation/latest/developers/swift/codegen/
                 """
         }
     }

@@ -12,7 +12,7 @@ App binary
         ├── ConfigStore (actor)   — fetch, verify, cache
         ├── OverridesStore (actor) — developer overrides via UserDefaults
         ├── BuntingIdentity (actor) — keychain-backed device UUID
-        ├── MemoizationCache      — sub-µs repeated reads
+        ├── MemoizationCache      — memoized repeated reads
         └── FlagEvaluator         — stateless, created per evaluation
 ```
 
@@ -55,7 +55,8 @@ The backing components are optional, giving three modes:
 
 `FlagEvaluator` is a stateless struct created per evaluation request. The algorithm:
 
-1. **Override check**: if `overridesSnapshot[key]` is set, return it immediately.
+1. **Override check**: if `overridesSnapshot[key]` is set and matches the accessor's
+   type, return it immediately.
 2. **Memoization**: compute a `CacheKey` from `(flagKey, environment, contextHash,
    overridesVersion, configVersion)`. Return the cached result if present.
 3. **Variant loop**: retrieve the flag's `EnvironmentConfig` for the active environment,
@@ -148,9 +149,10 @@ bucket = (value % 100) + 1          // result: 1–100
 ```
 
 The same `(salt, localID)` pair always produces the same bucket. Changing the salt
-re-randomises enrollment. The local ID is the device's keychain-backed UUID, so it
-persists across reinstalls and is shared across the developer's apps when a
-`keychainAccessGroup` is configured.
+re-randomises enrollment. `localID` comes from `BuntingIdentity` (see
+[Identity Management](#identity-management)); how long it lasts, including across
+reinstalls, is documented in
+[Device identity](https://benjaminbriggs.github.io/Bunting-Documentation/latest/developers/swift/advanced/#device-identity).
 
 ## Configuration Storage and Caching
 
@@ -160,8 +162,10 @@ persists across reinstalls and is shared across the developer's apps when a
    endpoint URL, public keys, and fetch policy.
 2. **ETag caching**: issues conditional `GET` requests with `If-None-Match`. A
    `304 Not Modified` response skips parsing and signature verification entirely.
-3. **Hard TTL**: forces a refresh after `hard_ttl_days` days regardless of ETags,
-   defending against a CDN serving a stale response indefinitely.
+3. **Hard TTL**: once `hard_ttl_days` have passed since the last full download, the
+   next allowed fetch is unconditional (no ETag), so a CDN can't keep answering `304`
+   forever. It never discards the cache. See
+   [Fetch and cache semantics](https://benjaminbriggs.github.io/Bunting-Documentation/latest/reference/config-artifact/#fetch-and-cache-semantics).
 4. **Rate limiting**: respects `min_interval_seconds` between fetches to prevent
    hammering the CDN on every foreground resume.
 5. **Atomic writes**: the verified config bytes and their detached JWS are written to
@@ -215,36 +219,40 @@ unverified at runtime). `signatureVerified` is `true` only for `.fetched` and `.
 seed's integrity story is verification at fetch time by `bunting-cli` plus the app bundle's
 code signature.
 
-Multiple public keys are supported to allow zero-downtime key rotation: publish with
-both the old and new keys in the plist, rotate the signing key in the admin backend,
-then remove the old key in a subsequent app release.
+`public_keys` can hold several keys, and verification picks the one whose `kid`
+matches, which is what makes rotation possible. The rotation procedure is in
+[Key rotation](https://benjaminbriggs.github.io/Bunting-Documentation/latest/concepts/security-model/#key-rotation).
 
 **Replay is not detected.** Signatures carry no expiry, and `config_version` is not
-checked for monotonicity. An attacker who controls the CDN or object storage layer
-can serve any previously-signed artifact indefinitely; the SDK verifies it successfully
-and accepts it as valid, even if a newer config has since been published. This is a
-standard limitation of offline signature verification — there is no online authority
-to ask "is this still current?" Short cache TTLs and key rotation bound the exposure
-window but do not eliminate it.
+checked for monotonicity, so the SDK accepts any previously signed artifact it is
+served. What this exposes, and why neither the hard TTL nor retiring a key in the admin
+closes it, is in
+[What the signing model does not protect](https://benjaminbriggs.github.io/Bunting-Documentation/latest/concepts/security-model/#what-the-signing-model-does-not-protect).
 
 ## Memoization
 
-`MemoizationCache` is a thread-safe in-memory cache keyed by:
+`MemoizationCache` is a `@MainActor` in-memory cache keyed by:
 
 ```
 (flagKey, environment, contextHash, overridesVersion, configVersion)
 ```
+
+The key leaves out the call-site default (and the accessor's type). `evaluateFlagSync`
+caches the call-site default when the flag is missing from the configuration, so a
+second read of a missing key with a different default gets the first default back
+until the cache is cleared. This is a known issue, documented for users in
+[Reading Flags](https://benjaminbriggs.github.io/Bunting-Documentation/latest/developers/swift/reading-flags/#what-a-read-returns).
 
 `contextHash` is a stable hash of the `EvaluationContext` fields that affect condition
 evaluation (platform, device class, OS version, app version, build number, device model,
 region, language, and reserved attributes such as `manufacturer`).
 The cache is invalidated:
 
-- Entirely: on config refresh, environment switch, or `clearAllOverrides()`
+- Entirely: on config refresh, environment switch, `clearAllOverrides()`, or `resetIdentity()`
 - Per-flag: on `setOverride(_:value:)` or `clearOverride(_:)`
 
-Hot-path performance is <2µs for a cache hit; cold-path (miss + full evaluation) is
-<100µs for typical flag configurations.
+No benchmark is checked in, so the SDK makes no published latency claim; measure in
+your app if it matters.
 
 ## Auto-Refresh
 
@@ -255,19 +263,24 @@ Hot-path performance is <2µs for a cache hit; cold-path (miss + full evaluation
 
 On each notification, `refresh()` is called. `ConfigStore` applies rate limiting, so
 the CDN is not contacted more frequently than `min_interval_seconds`. This value is
-required in `BuntingConfig.plist` (the SDK has no built-in fallback); the admin generates
-the plist with a default of 21600 seconds (6 hours).
+required in `BuntingConfig.plist` (the SDK has no built-in fallback); the plist and its
+defaults are documented in
+[Installation & Configuration](https://benjaminbriggs.github.io/Bunting-Documentation/latest/developers/swift/installation/).
 watchOS does not register a foreground observer; call `refresh()` manually if needed.
 
 ## Identity Management
 
-`BuntingIdentity` stores a `UUID` in the device's iCloud Keychain:
+`BuntingIdentity` stores a `UUID` as a generic-password Keychain item (service
+`com.bunting.identity`, account `local_id`), added with `kSecAttrAccessibleAfterFirstUnlock`
+on iOS, tvOS, watchOS and visionOS. If that add fails, it retries once with only the
+service, account and optional access group. It never sets `kSecAttrSynchronizable`, so
+the item is device-only. `keychainAccessGroup` is passed through as `kSecAttrAccessGroup`.
+`Bunting` reads the ID asynchronously after init into `cachedLocalID`; until then flag
+reads return defaults. `resetIdentity()` writes a new UUID and `Bunting` invalidates the
+memoization cache.
 
-- Scoped to the team ID by default; pass a `keychainAccessGroup` to share across apps.
-- Survives app uninstall and reinstall (iCloud Keychain sync).
-- Never transmitted to any server — used only for local bucketing.
-- Can be reset via `resetIdentity()`, which generates a new UUID and invalidates the
-  memoization cache (new identity may produce different bucket assignments).
+What this means for apps (reinstalls, sharing across apps, privacy) is documented in
+[Device identity](https://benjaminbriggs.github.io/Bunting-Documentation/latest/developers/swift/advanced/#device-identity).
 
 ## Override System
 
@@ -281,6 +294,15 @@ Override precedence: local override → evaluated variant → environment defaul
 
 `Bunting` is `@Observable`, so SwiftUI views reading `Bunting.shared` properties
 (e.g., `configuration`, `environment`) automatically re-render when they change.
+A flag read registers `configuration`, `cachedLocalID` and `environment` with
+observation, but only on the evaluation path: an override returns before any of them is
+read.
+
+The override state (`overridesSnapshot`, `overridesVersion`) and the memoization cache
+are `@ObservationIgnored`, so `setOverride`, `clearOverride` and `clearAllOverrides` change
+no observed property and re-render nothing. A view picks up an override the next time
+its `body` runs for another reason. `BuntingDebugView` works around this by copying
+what it shows into its own `@State` and reloading it after each override action.
 
 Two built-in views are provided:
 

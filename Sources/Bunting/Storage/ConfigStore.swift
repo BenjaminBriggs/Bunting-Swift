@@ -166,8 +166,9 @@ actor ConfigStore {
         sessionConfiguration.urlCache = nil
         let session = URLSession(configuration: sessionConfiguration)
 
-        // Notify delegate that fetch is starting. Every start is paired with
-        // exactly one didCompleteFetch.
+        // Notify delegate that fetch is starting. Each start should end with one
+        // didCompleteFetch. Known gap: a failed cache write ends without one
+        // (documented on the site's Swift advanced page).
         await notifyDidStartFetch(url: url)
 
         let data: Data

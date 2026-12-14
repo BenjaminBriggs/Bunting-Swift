@@ -53,7 +53,7 @@ The first stable release. It implements the v1 config wire contract and is certi
 ### Fixed
 
 - A verified config that the SDK can't decode now reports `didCompleteFetch(success: false)` and respects the rate limit instead of being downloaded again on every refresh, and a cache that no longer decodes is discarded.
-- Every fetch that starts now reports exactly one `didCompleteFetch`: success for a 304, failure for a non-200 response or a transport error. Previously all three left the delegate with a start and no end.
+- A fetch that ends in a 304, a non-200 response or a transport error now reports `didCompleteFetch` (success for the 304, failure otherwise). Previously all three left the delegate with a start and no end.
 - The SwiftUI views now build for tvOS and watchOS. `TextEditor`, `Stepper`, `DatePicker`, `textSelection` and the list row separator alignment guides are unavailable there; tvOS and watchOS now get a `TextField` JSON editor, tvOS edits dates as ISO 8601 text, and the unavailable modifiers are skipped.
 - Date flag values with fractional seconds (the format the admin publishes, e.g. `"2026-07-01T10:00:04.796Z"`) now decode correctly. Previously they failed ISO 8601 parsing and `date(key:default:)` silently returned the caller-supplied default.
 - Double-typed flags whose value is a whole number (e.g. `2.0`, which serializes as `2` in JSON) now resolve to the correct value instead of falling back to the caller-supplied default.

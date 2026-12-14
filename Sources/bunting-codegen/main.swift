@@ -26,7 +26,7 @@ func generateFallbackCode() -> String {
         // No usable configuration was found, so no typed accessors were generated.
         //
         // To enable strongly-typed flag accessors:
-        // 1. Run: swift package plugin fetch-config
+        // 1. Run: swift package --allow-writing-to-package-directory --allow-network-connections all fetch-config
         //    OR place BuntingConfig.json in your project root
         // 2. Rebuild your project
         //
