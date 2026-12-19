@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-The first stable release. It implements the v1 config wire contract and is certified against conformance bundle `2026-10-17.2`.
+The first stable release. It implements the v1 config wire contract and is certified against conformance bundle `2026-12-19.1`.
 
 ### Added
 
@@ -32,6 +32,7 @@ The first stable release. It implements the v1 config wire contract and is certi
 
 ### Changed
 
+- A condition on an empty context value never matches, whatever its operator: an empty string counts as missing, like a `nil` `region` or `deviceClass`. Before, `not_in` and `does_not_equals` matched it, and an empty version or build number compared as 0. This applies to `EvaluationContext` built by hand and to the reserved `manufacturer` value.
 - **BREAKING**: config decoding follows the v1 wire contract. One bad entry no longer rejects the whole artifact: a flag with an unknown type or a default that doesn't match its type is skipped (its accessor returns the call-site default), a malformed variant becomes a placeholder that never matches, an unknown condition type or operator never matches, and a malformed test or rollout is dropped. Only a bad header (invalid JSON, unsupported `schema_version`, missing header fields) rejects the artifact, and the cached or bundled config stays active.
 - **BREAKING**: flag values decode by the flag's declared `type`, never by their JSON shape. `2.0` is the int 2, `"[Beta] Hi"` and ISO-looking strings stay strings, json flags are verbatim strings, and dates must be UTC instants on a real calendar date with at most millisecond precision. `Bunting.double(_:default:)` no longer converts an int flag.
 - **BREAKING**: an A/B test user whose bucket lands past every group, or in a group with no value for the flag, is not in the test: evaluation falls through to the next variant and then the default. Previously they got an arbitrary group's value, which could change between launches. The config fingerprint follows the same rule.

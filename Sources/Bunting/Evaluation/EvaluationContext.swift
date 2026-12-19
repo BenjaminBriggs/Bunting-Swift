@@ -24,6 +24,9 @@ import Foundation
 ///
 /// Create a context with current system info using ``current(appVersion:buildNumber:)``
 /// or provide explicit values for testing.
+///
+/// A condition on a value that is `nil` or an empty string never matches, whatever its
+/// operator: an empty string counts as missing.
 public struct EvaluationContext: Sendable, Hashable {
     /// The platform identifier ("ios", "macos", "watchos", "tvos", "visionos", or "unknown")
     ///

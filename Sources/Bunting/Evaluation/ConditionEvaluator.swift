@@ -11,40 +11,48 @@ struct ConditionEvaluator {
         // including custom attributes, whose resolver ignores the operator.
         guard condition.operator != .unrecognized else { return false }
 
+        // A condition on a missing context value never matches, whatever its
+        // operator, and an empty string counts as missing (see `present`).
         switch condition.type {
         case .osVersion:
-            return evaluateVersion(condition, contextValue: context.osVersion)
+            guard let osVersion = Self.present(context.osVersion) else { return false }
+            return evaluateVersion(condition, contextValue: osVersion)
 
         case .appVersion:
-            return evaluateVersion(condition, contextValue: context.appVersion)
+            guard let appVersion = Self.present(context.appVersion) else { return false }
+            return evaluateVersion(condition, contextValue: appVersion)
 
         case .buildNumber:
-            return evaluateNumeric(condition, contextValue: Int(context.buildNumber) ?? 0)
+            guard let buildNumber = Self.present(context.buildNumber) else { return false }
+            return evaluateNumeric(condition, contextValue: Int(buildNumber) ?? 0)
 
         case .platform:
-            return evaluateList(condition, contextValue: context.platform)
+            guard let platform = Self.present(context.platform) else { return false }
+            return evaluateList(condition, contextValue: platform)
 
         case .deviceModel:
-            return evaluateList(condition, contextValue: context.deviceModel)
+            guard let deviceModel = Self.present(context.deviceModel) else { return false }
+            return evaluateList(condition, contextValue: deviceModel)
 
         case .deviceClass:
-            guard let deviceClass = context.deviceClass else { return false }
+            guard let deviceClass = Self.present(context.deviceClass) else { return false }
             return evaluateList(condition, contextValue: deviceClass)
 
         case .region:
-            guard let region = context.region else { return false }
+            guard let region = Self.present(context.region) else { return false }
             return evaluateList(condition, contextValue: region)
 
         case .language:
-            return evaluateList(condition, contextValue: context.language)
+            guard let language = Self.present(context.language) else { return false }
+            return evaluateList(condition, contextValue: language)
 
         case .customAttribute:
             guard let attributeName = condition.values.first else { return false }
             if EvaluationContext.reservedAttributeNames.contains(attributeName) {
                 // Reserved names resolve only from the SDK-populated dictionary, never
-                // the app resolver — an absent reserved value is a non-match, not a
-                // fallthrough (the absent-field rule).
-                guard let reservedValue = context.reservedAttributes[attributeName] else {
+                // the app resolver — an absent or empty reserved value is a non-match,
+                // not a fallthrough (the absent-field rule).
+                guard let reservedValue = Self.present(context.reservedAttributes[attributeName]) else {
                     return false
                 }
                 let accepted = condition.values.dropFirst()
@@ -61,6 +69,14 @@ struct ConditionEvaluator {
     /// Evaluates all conditions (AND logic)
     func evaluateAll(_ conditions: [Condition]) -> Bool {
         return conditions.allSatisfy { evaluate($0) }
+    }
+
+    /// The context value, or `nil` when it is missing or empty. An empty string is
+    /// treated as missing so that `not_in` and `does_not_equals` don't match it, and
+    /// an empty version doesn't compare as 0.
+    private static func present(_ value: String?) -> String? {
+        guard let value, !value.isEmpty else { return nil }
+        return value
     }
 
     // MARK: - Version Comparison
