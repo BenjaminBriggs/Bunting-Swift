@@ -12,7 +12,7 @@ struct ConformanceRunnerTests {
 
     /// The bundle version this SDK is certified against. Re-vendoring a newer
     /// bundle must be a deliberate change here, not a silent file swap.
-    static let bundleVersion = "2026-10-17.2"
+    static let bundleVersion = "2026-12-19.1"
 
     private func load(_ name: String) throws -> Data {
         let url = try #require(Bundle.module.url(
@@ -51,7 +51,10 @@ struct ConformanceRunnerTests {
         #expect(manifest.version == Self.bundleVersion)
         #expect(
             Set(manifest.sets.keys)
-                == ["bucketing", "evaluation", "fingerprint", "signature", "bootstrap", "decoding"])
+                == [
+                    "bucketing", "evaluation", "fingerprint", "signature", "bootstrap", "decoding",
+                    "empty_fields",
+                ])
         for (name, info) in manifest.sets {
             let file = try #require(info.file.split(separator: ".").first.map(String.init))
             let set = try JSONDecoder().decode(VersionedSet.self, from: load(file))
@@ -164,6 +167,17 @@ struct ConformanceRunnerTests {
         let decoded = try ArtifactDecoder.decode(set.artifact)
         #expect(decoded.isLossless, "evaluation artifact must decode losslessly: \(decoded.issues)")
         try runEvaluations(set.cases, configuration: decoded.configuration, label: "evaluation")
+    }
+
+    /// An empty context value counts as missing, so a condition on it never matches.
+    /// Run exactly like evaluation, passing each empty string through as it is.
+    @Test func emptyFieldVectors() throws {
+        let manifest = try loadManifest()
+        let set = try JSONDecoder().decode(EvaluationSet.self, from: load("empty_fields"))
+        #expect(set.cases.count == (try expectedCount(manifest, "empty_fields")))
+        let decoded = try ArtifactDecoder.decode(set.artifact)
+        #expect(decoded.isLossless, "empty_fields artifact must decode losslessly: \(decoded.issues)")
+        try runEvaluations(set.cases, configuration: decoded.configuration, label: "empty_fields")
     }
 
     // MARK: Fingerprint (encode direction — the SDK has no fingerprint decoder, so

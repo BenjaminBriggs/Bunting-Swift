@@ -268,6 +268,32 @@ final class ConditionEvaluatorTests: XCTestCase {
         XCTAssertFalse(resolverCalled, "App resolver must never be called for a reserved attribute name")
     }
 
+    func testEmptyContextValuesNeverMatch() {
+        // An empty string counts as a missing value: no operator matches it, and an
+        // empty version or build number doesn't compare as 0.
+        let empty = EvaluationContext(
+            platform: "", osVersion: "", appVersion: "", buildNumber: "",
+            deviceModel: "", region: "", language: "",
+            deviceClass: "", reservedAttributes: ["manufacturer": ""]
+        )
+        let evaluator = ConditionEvaluator(context: empty, customAttributeResolver: { _ in true })
+        let conditions: [Condition] = [
+            Condition(type: .platform, values: ["web"], operator: .notIn),
+            Condition(type: .platform, values: ["ios", ""], operator: .in),
+            Condition(type: .deviceModel, values: ["Pixel 9"], operator: .notIn),
+            Condition(type: .deviceClass, values: ["phone"], operator: .notIn),
+            Condition(type: .region, values: ["CN"], operator: .notIn),
+            Condition(type: .language, values: ["de"], operator: .notIn),
+            Condition(type: .osVersion, values: ["19.0"], operator: .lessThan),
+            Condition(type: .appVersion, values: ["9.9.9"], operator: .doesNotEquals),
+            Condition(type: .buildNumber, values: ["150"], operator: .lessThanOrEqual),
+            Condition(type: .customAttribute, values: ["manufacturer", "apple", ""], operator: .custom),
+        ]
+        for condition in conditions {
+            XCTAssertFalse(evaluator.evaluate(condition), "\(condition.type) on an empty value must not match")
+        }
+    }
+
     func testNonReservedCustomAttributeStillDelegates() {
         let evaluator = ConditionEvaluator(
             context: context,
